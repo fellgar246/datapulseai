@@ -12,9 +12,10 @@ install: ## Install the workspace and dev tools
 hooks: ## Install the git pre-commit hooks
 	$(UV) pre-commit install
 
-lint: ## Lint and check formatting (no changes)
+lint: ## Lint, check formatting and architecture rules (no changes)
 	$(UV) ruff check .
 	$(UV) ruff format --check .
+	$(UV) lint-imports
 
 fmt: ## Format code and apply safe lint fixes
 	$(UV) ruff format .

@@ -174,7 +174,7 @@ Both services listen on `127.0.0.1` only. If port 5432 or 6379 is already in use
 
 | Command | What it does |
 |---|---|
-| `make lint` | Lint with ruff and check formatting without changing files |
+| `make lint` | Lint with ruff, check formatting and check the architecture import rules |
 | `make fmt` | Format the code and apply safe lint fixes |
 | `make typecheck` | Type-check with pyright (`strict` in `packages/` and `apps/`) |
 | `make test` | Run the test suite, excluding tests that call a real LLM |

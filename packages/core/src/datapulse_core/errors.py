@@ -18,6 +18,8 @@ __all__ = [
     "InvalidInputError",
     "NotFoundError",
     "PermissionDeniedError",
+    "QueryTimeoutError",
+    "WarehouseError",
 ]
 
 
@@ -82,3 +84,17 @@ class DependencyUnavailableError(DataPulseError):
 
     code = "dependency_unavailable"
     status = 503
+
+
+class WarehouseError(DataPulseError):
+    """The warehouse rejected or failed to run a statement."""
+
+    code = "warehouse_error"
+    status = 502
+
+
+class QueryTimeoutError(WarehouseError):
+    """A warehouse query was cancelled because it exceeded its time limit."""
+
+    code = "query_timeout"
+    status = 504

@@ -5,6 +5,7 @@ description = "Domain models, configuration, database access and shared interfac
 requires-python = ">=3.12,<3.13"
 dependencies = [
     "alembic>=1.20.1",
+    "duckdb>=2.0.1",
     "psycopg[binary]>=3.3.9",
     "pydantic>=2.14.4",
     "pydantic-settings>=2.16.3",

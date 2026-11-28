@@ -4,10 +4,18 @@ These literal types are the single source of truth for enumerated values used by
 the database schema, the API and the agents.
 """
 
-from typing import Literal, get_args
+from datetime import UTC, datetime
+from typing import Any, Literal, get_args
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from datapulse_core.ids import new_id
 
 __all__ = [
     "AnomalyKind",
+    "DomainEvent",
+    "EventName",
     "IncidentStatus",
     "RemediationAction",
     "RootCauseCategory",
@@ -75,6 +83,29 @@ RemediationAction = Literal[
     "quarantine",
     "notify_owner",
 ]
+
+EventName = Literal[
+    "pipeline_run.completed",
+    "check.failed",
+    "anomaly.detected",
+    "incident.opened",
+    "incident.status_changed",
+    "plan.proposed",
+    "plan.approved",
+    "plan.rejected",
+    "plan.executed",
+]
+
+
+class DomainEvent(BaseModel):
+    """Something that happened in the platform, delivered to every configured notifier."""
+
+    model_config = ConfigDict(frozen=True)
+
+    name: EventName
+    payload: dict[str, Any]
+    event_id: UUID = Field(default_factory=new_id)
+    occurred_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
 
 
 def literal_values(literal: object) -> tuple[str, ...]:

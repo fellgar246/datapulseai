@@ -10,7 +10,10 @@ Shared foundations for every DataPulse AI package: configuration, structured log
 | `datapulse_core.logging` | `configure_logging()`, `get_logger()` and `bind_context()` for JSON logs |
 | `datapulse_core.errors` | `DataPulseError` and its subclasses, each with a stable `code` and HTTP `status` |
 | `datapulse_core.ids` | `new_id()` (UUID v7) and `id_timestamp()` |
-| `datapulse_core.models` | Shared literal types (`Severity`, `IncidentStatus`, `RuleType`, …) |
+| `datapulse_core.models` | Shared literal types (`Severity`, `IncidentStatus`, `RuleType`, …) and `DomainEvent` |
+| `datapulse_core.interfaces` | Protocols for `Warehouse`, `Source`, `LLMProvider`, `EmbeddingProvider`, `Notifier` and `TaskQueue`, plus their value types |
+| `datapulse_core.warehouse.duckdb` | `DuckDBWarehouse`, the local `Warehouse` adapter |
+| `datapulse_core.testing` | `InMemoryNotifier` and `InlineTaskQueue` test doubles |
 | `datapulse_core.db.tables` | SQLAlchemy models of the metadata store |
 | `datapulse_core.db.session` | `create_db_engine()`, `create_session_factory()` and `session_scope()` |
 
@@ -52,6 +55,8 @@ Raise a subclass of `DataPulseError` for every expected failure. The API turns i
 | `ConflictError` | `conflict` | 409 |
 | `PermissionDeniedError` | `permission_denied` | 403 |
 | `DependencyUnavailableError` | `dependency_unavailable` | 503 |
+| `WarehouseError` | `warehouse_error` | 502 |
+| `QueryTimeoutError` | `query_timeout` | 504 |
 
 Codes are a public contract: add new subclasses for new cases instead of changing existing codes.
 
@@ -86,3 +91,31 @@ factory = create_session_factory(create_db_engine(get_settings().db_url))
 with session_scope(factory) as session:
     open_incidents = session.query(Incident).filter_by(status="open").all()
 ```
+
+## Interfaces and adapters
+
+Domain code talks to the outside world only through the protocols in `datapulse_core.interfaces`. Adapters implement them and are wired in by the applications, so changing a provider means adding an adapter.
+
+| Interface | Local adapter | Test double |
+|---|---|---|
+| `Warehouse` | `DuckDBWarehouse` | `DuckDBWarehouse()` in memory |
+| `Notifier` | — | `InMemoryNotifier` |
+| `TaskQueue` | — | `InlineTaskQueue` |
+
+`DuckDBWarehouse` adds the safety rails the rest of the platform relies on:
+
+- `query(..., limit=n)` pushes the limit into the query and reports `truncated` when more rows existed.
+- `query(..., timeout_s=s)` interrupts the query after `s` seconds and raises `QueryTimeoutError`; the connection stays usable.
+- `clone_partition(table, PartitionSpec({...}), "sandbox")` copies matching rows into an independent table and refuses to write into `raw`, `staging`, `marts` or `sim`.
+- `read_only=True` opens the file without write access, which is how agents connect.
+- Schema, table and column names are validated as plain identifiers before they reach SQL; values are always bound as parameters.
+
+```python
+from datapulse_core.interfaces import PartitionSpec, TableRef
+from datapulse_core.warehouse.duckdb import DuckDBWarehouse
+
+with DuckDBWarehouse("data/warehouse.duckdb", read_only=True) as warehouse:
+    result = warehouse.query("select * from marts.daily_revenue", limit=100, timeout_s=10)
+```
+
+The import rules are enforced by [import-linter](https://import-linter.readthedocs.io/) (`make lint`): domain packages cannot import `datapulse_core.warehouse` or `datapulse_core.testing`, analysis and agent packages cannot import `duckdb`, and no library imports the applications.
