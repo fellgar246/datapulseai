@@ -1,0 +1,105 @@
+"""Application factory.
+
+Run locally with:
+
+    uv run uvicorn datapulse_api.main:create_app --factory --reload
+"""
+
+import logging
+from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
+from contextlib import asynccontextmanager
+
+from fastapi import APIRouter, FastAPI, Request, Response
+from redis.asyncio import Redis
+
+from datapulse_api.errors import install_error_handlers, internal_error_response
+from datapulse_api.health import HealthCheck, PostgresCheck, RedisCheck
+from datapulse_api.routers import health
+from datapulse_core.db.session import create_db_engine, create_session_factory
+from datapulse_core.ids import new_id
+from datapulse_core.logging import bind_context, configure_logging, get_logger
+from datapulse_core.settings import Settings, get_settings
+
+__all__ = ["API_PREFIX", "create_app"]
+
+API_PREFIX = "/api/v1"
+REQUEST_ID_HEADER = "X-Request-ID"
+_CONNECT_TIMEOUT_S = 2
+_SERVER_LOGGERS = ("uvicorn", "uvicorn.error", "uvicorn.access")
+
+log = get_logger(__name__)
+
+
+def create_app(
+    settings: Settings | None = None,
+    *,
+    health_checks: Sequence[HealthCheck] | None = None,
+) -> FastAPI:
+    """Build the API application.
+
+    Args:
+        settings: Configuration to use; loaded from the environment when omitted.
+        health_checks: Readiness checks to use instead of the real Postgres and
+            Redis checks (mainly for tests).
+    """
+    settings = settings or get_settings()
+    configure_logging()
+    # Uvicorn installs its own plain-text handlers; send its records through the
+    # JSON root handler instead so every log line has the same shape.
+    for name in _SERVER_LOGGERS:
+        server_logger = logging.getLogger(name)
+        server_logger.handlers.clear()
+        server_logger.propagate = True
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
+        engine = create_db_engine(
+            settings.db_url, connect_args={"connect_timeout": _CONNECT_TIMEOUT_S}
+        )
+        redis: Redis = Redis.from_url(  # pyright: ignore[reportUnknownMemberType]
+            str(settings.redis_url),
+            socket_connect_timeout=_CONNECT_TIMEOUT_S,
+            socket_timeout=_CONNECT_TIMEOUT_S,
+        )
+        app.state.settings = settings
+        app.state.engine = engine
+        app.state.session_factory = create_session_factory(engine)
+        app.state.redis = redis
+        app.state.health_checks = (
+            list(health_checks)
+            if health_checks is not None
+            else [PostgresCheck(engine), RedisCheck(redis)]
+        )
+        log.info("api_started", env=settings.env)
+        try:
+            yield
+        finally:
+            await redis.aclose()
+            engine.dispose()
+            log.info("api_stopped")
+
+    app = FastAPI(
+        title="DataPulse AI API",
+        version="0.1.0",
+        summary="Detect, investigate and fix data incidents with a human in the loop.",
+        lifespan=lifespan,
+    )
+    install_error_handlers(app)
+
+    @app.middleware("http")
+    async def request_context(
+        request: Request, call_next: Callable[[Request], Awaitable[Response]]
+    ) -> Response:
+        request_id = request.headers.get(REQUEST_ID_HEADER) or str(new_id())
+        with bind_context(trace_id=request_id):
+            try:
+                response = await call_next(request)
+            except Exception:
+                log.exception("unhandled_error", method=request.method, path=request.url.path)
+                response = internal_error_response(request)
+        response.headers[REQUEST_ID_HEADER] = request_id
+        return response
+
+    app.include_router(health.router)
+    app.include_router(APIRouter(prefix=API_PREFIX))
+    return app

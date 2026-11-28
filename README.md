@@ -10,7 +10,7 @@ DataPulse AI closes the full loop of a data incident: **detect â†’ investigate â
 
 A built-in **pipeline simulator** injects failures with a known ground truth, which makes the agents measurable: root cause accuracy, time to detection and cost per investigation are reported by an evaluation harness instead of judged by eye.
 
-> **Status:** early development. The repository currently contains the workspace skeleton and the architecture decision records.
+> **Status:** early development. The foundations are in place: workspace and tooling, local services, the metadata store, core interfaces with a DuckDB warehouse, and the API skeleton.
 
 ## Architecture
 
@@ -168,6 +168,14 @@ make migrate
 
 Migrations run as the database owner through `DATAPULSE_DB_MIGRATION_URL` and grant each role its table privileges; the application itself never connects as the owner. After changing the models in `packages/core/src/datapulse_core/db/tables.py`, generate a migration with `make migration m="describe the change"` and review it before committing.
 
+### API
+
+```bash
+make api
+```
+
+The API runs on http://127.0.0.1:8000 with interactive docs at `/docs`; `GET /readyz` reports whether Postgres and Redis are reachable. See the [API README](apps/api/README.md) for errors, request IDs and pagination.
+
 Both services listen on `127.0.0.1` only. If port 5432 or 6379 is already in use, set `DATAPULSE_POSTGRES_PORT` or `DATAPULSE_REDIS_PORT` in `.env` and update the connection URLs to match. Roles and passwords are created only when the data volume is empty; after changing them, reset the volume with `docker compose --profile core down -v`.
 
 ## Development
@@ -182,6 +190,7 @@ Both services listen on `127.0.0.1` only. If port 5432 or 6379 is already in use
 | `make cov` | Run the tests with a coverage report |
 | `make migrate` | Apply database migrations |
 | `make migration m="..."` | Generate a migration from model changes |
+| `make api` | Run the API with auto-reload |
 | `make check` | Run lint, typecheck and tests |
 | `make pre-commit` | Run every pre-commit hook on all files |
 

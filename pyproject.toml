@@ -43,6 +43,7 @@ datapulse-worker = { workspace = true }
 
 [dependency-groups]
 dev = [
+    "httpx>=0.29.0",
     "import-linter>=2.17",
     "pre-commit>=4.7.0",
     "pyright>=1.1.414",

@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help install hooks lint fmt typecheck test test-llm cov migrate migration pre-commit check clean
+.PHONY: help install hooks lint fmt typecheck test test-llm cov migrate migration api pre-commit check clean
 
 UV := uv run --frozen
 
@@ -39,6 +39,9 @@ migrate: ## Apply database migrations up to the latest revision
 migration: ## Create a migration from model changes: make migration m="add x"
 	@test -n "$(m)" || { echo 'usage: make migration m="describe the change"'; exit 1; }
 	$(UV) alembic revision --autogenerate -m "$(m)"
+
+api: ## Run the API with auto-reload on http://127.0.0.1:8000
+	$(UV) uvicorn datapulse_api.main:create_app --factory --reload --host 127.0.0.1 --port 8000
 
 pre-commit: ## Run every pre-commit hook on all files
 	$(UV) pre-commit run --all-files
