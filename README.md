@@ -170,6 +170,7 @@ Both services listen on `127.0.0.1` only. If port 5432 or 6379 is already in use
 | `make typecheck` | Type-check with pyright (`strict` in `packages/` and `apps/`) |
 | `make test` | Run the test suite, excluding tests that call a real LLM |
 | `make test-llm` | Run only the tests marked `llm` (needs an API key) |
+| `make cov` | Run the tests with a coverage report |
 | `make check` | Run lint, typecheck and tests |
 | `make pre-commit` | Run every pre-commit hook on all files |
 

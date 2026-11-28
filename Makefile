@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help install hooks lint fmt typecheck test test-llm pre-commit check clean
+.PHONY: help install hooks lint fmt typecheck test test-llm cov pre-commit check clean
 
 UV := uv run --frozen
 
@@ -28,6 +28,9 @@ test: ## Run tests, excluding the ones that call a real LLM
 
 test-llm: ## Run only the tests that call a real LLM (needs an API key)
 	$(UV) pytest -m llm || [ $$? -eq 5 ]  # exit code 5 means no tests were collected
+
+cov: ## Run tests with a coverage report for packages and apps
+	$(UV) pytest -m "not llm" --cov=packages --cov=apps --cov-report=term-missing
 
 pre-commit: ## Run every pre-commit hook on all files
 	$(UV) pre-commit run --all-files

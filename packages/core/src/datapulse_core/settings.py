@@ -1,0 +1,188 @@
+"""Runtime configuration loaded from environment variables.
+
+Every setting maps to a `DATAPULSE_<NAME>` environment variable (the Anthropic API
+key keeps its standard name, `ANTHROPIC_API_KEY`). Values may also come from a
+`.env` file; real environment variables take precedence. Empty values count as
+unset, so a blank line in `.env` falls back to the default.
+
+Use `get_settings()` in application code and `load_settings()` when you need a
+fresh, uncached instance (for example in tests or CLIs that accept `--env-file`).
+"""
+
+from functools import lru_cache
+from pathlib import Path
+from typing import Annotated, Literal, Self
+
+from pydantic import (
+    AliasChoices,
+    Field,
+    HttpUrl,
+    RedisDsn,
+    SecretStr,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from datapulse_core.errors import ConfigurationError
+
+__all__ = ["Settings", "get_settings", "load_settings"]
+
+ENV_PREFIX = "DATAPULSE_"
+
+Environment = Literal["local", "ci", "aws"]
+WarehouseKind = Literal["duckdb", "athena"]
+LLMProviderName = Literal["anthropic", "bedrock", "cassette"]
+LLMMode = Literal["live", "record", "replay"]
+EmbeddingsProviderName = Literal["local", "bedrock", "hash"]
+IncidentSeverity = Literal["low", "medium", "high", "critical"]
+
+PositiveInt = Annotated[int, Field(gt=0)]
+Probability = Annotated[float, Field(ge=0.0, le=1.0)]
+
+
+class Settings(BaseSettings):
+    """Validated DataPulse configuration. Instances are immutable."""
+
+    model_config = SettingsConfigDict(
+        env_prefix=ENV_PREFIX,
+        env_file=".env",
+        env_file_encoding="utf-8",
+        env_ignore_empty=True,
+        extra="ignore",
+        frozen=True,
+    )
+
+    env: Environment = "local"
+    """Where the platform runs; changes defaults such as log rendering and endpoints."""
+
+    # Metadata store: one connection URL per least-privilege database role.
+    db_url: SecretStr
+    """Connection URL of the API role (`datapulse_api`)."""
+    db_agent_url: SecretStr
+    """Connection URL of the read-only agent role (`datapulse_agent`)."""
+    db_executor_url: SecretStr
+    """Connection URL of the executor role (`datapulse_executor`)."""
+    db_pipeline_url: SecretStr
+    """Connection URL of the pipeline role (`datapulse_pipeline`)."""
+
+    warehouse_kind: WarehouseKind = "duckdb"
+    warehouse_path: Path = Path("./data/warehouse.duckdb")
+    """DuckDB database file; used when `warehouse_kind` is `duckdb`."""
+
+    redis_url: RedisDsn
+    """Redis instance that backs the task queue."""
+
+    jwt_secret: SecretStr
+    """Key used to sign API access tokens."""
+
+    llm_provider: LLMProviderName = "anthropic"
+    llm_mode: LLMMode = "replay"
+    """`replay` serves recorded responses, `record` calls the API and saves them.
+
+    `live` calls the API without recording.
+    """
+    llm_model_reasoning: str = "claude-sonnet-5-5"
+    """Model for root cause analysis, SQL generation and remediation."""
+    llm_model_fast: str = "claude-haiku-5-5"
+    """Model for triage and rule suggestions."""
+    anthropic_api_key: SecretStr | None = Field(
+        default=None, validation_alias=AliasChoices("ANTHROPIC_API_KEY")
+    )
+
+    # Budgets applied to every agent investigation.
+    agent_max_steps: PositiveInt = 20
+    agent_max_tokens: PositiveInt = 200_000
+    agent_max_cost_usd: Annotated[float, Field(ge=0.0)] = 0.50
+    agent_min_confidence: Probability = 0.5
+    """Hypotheses below this confidence are escalated to a human instead of proposed."""
+
+    embeddings_provider: EmbeddingsProviderName = "local"
+
+    incident_min_severity: IncidentSeverity = "medium"
+    """Lowest severity that opens an incident."""
+    incident_group_window_ticks: PositiveInt = 3
+    """Pipeline ticks within which related anomalies are grouped into one incident."""
+
+    otel_endpoint: HttpUrl | None = None
+    """OTLP collector endpoint; tracing export is disabled when unset."""
+    langfuse_host: HttpUrl | None = None
+    langfuse_public_key: str | None = None
+    langfuse_secret_key: SecretStr | None = None
+
+    @field_validator("db_url", "db_agent_url", "db_executor_url", "db_pipeline_url")
+    @classmethod
+    def _require_postgres_url(cls, value: SecretStr) -> SecretStr:
+        scheme = value.get_secret_value().split("://", 1)[0]
+        if scheme != "postgresql" and not scheme.startswith("postgresql+"):
+            raise ValueError("must be a postgresql:// or postgresql+<driver>:// URL")
+        return value
+
+    @model_validator(mode="after")
+    def _require_api_key_for_live_calls(self) -> Self:
+        needs_key = self.llm_provider == "anthropic" and self.llm_mode in ("live", "record")
+        if needs_key and self.anthropic_api_key is None:
+            raise ValueError(
+                f"ANTHROPIC_API_KEY is required when {ENV_PREFIX}LLM_MODE is {self.llm_mode!r}"
+            )
+        return self
+
+    @classmethod
+    def env_var_name(cls, field_name: str) -> str:
+        """Return the environment variable that sets `field_name`."""
+        alias = cls.model_fields[field_name].validation_alias
+        if isinstance(alias, AliasChoices) and isinstance(alias.choices[0], str):
+            return alias.choices[0]
+        return f"{ENV_PREFIX}{field_name.upper()}"
+
+
+def load_settings(env_file: str | Path | None = ".env") -> Settings:
+    """Load and validate the configuration from the environment and `env_file`.
+
+    Args:
+        env_file: Dotenv file to read in addition to the environment, or `None` to
+            read only real environment variables. A missing file is ignored.
+
+    Raises:
+        ConfigurationError: If a required variable is missing or a value is invalid.
+            The message names every offending environment variable and never
+            includes the rejected values, which may be secrets.
+    """
+    try:
+        return Settings(_env_file=env_file)  # pyright: ignore[reportCallIssue]
+    except ValidationError as exc:
+        raise _to_configuration_error(exc) from None
+
+
+@lru_cache(maxsize=1)
+def get_settings() -> Settings:
+    """Return the process-wide configuration, loading it on first use."""
+    return load_settings()
+
+
+def _to_configuration_error(exc: ValidationError) -> ConfigurationError:
+    missing: list[str] = []
+    invalid: list[str] = []
+    problems: list[str] = []
+    for error in exc.errors(include_input=False, include_url=False):
+        loc = error["loc"]
+        if not loc:
+            problems.append(error["msg"].removeprefix("Value error, "))
+            continue
+        field = str(loc[0])
+        name = Settings.env_var_name(field) if field in Settings.model_fields else field
+        if error["type"] == "missing":
+            missing.append(name)
+        else:
+            invalid.append(name)
+            problems.append(f"{name}: {error['msg'].removeprefix('Value error, ')}")
+
+    parts: list[str] = []
+    if missing:
+        parts.append("missing required environment variables: " + ", ".join(missing))
+    parts.extend(problems)
+    return ConfigurationError(
+        "Invalid configuration; " + "; ".join(parts),
+        context={"missing": missing, "invalid": invalid},
+    )
