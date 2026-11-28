@@ -1,0 +1,42 @@
+[project]
+name = "datapulse-ai"
+version = "0.1.0"
+description = "Data observability platform that detects data incidents, investigates their root cause with AI agents and proposes fixes for human approval."
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "datapulse-core",
+    "datapulse-simulator",
+    "datapulse-ingestion",
+    "datapulse-profiling",
+    "datapulse-quality",
+    "datapulse-anomaly",
+    "datapulse-lineage",
+    "datapulse-agents",
+    "datapulse-rag",
+    "datapulse-executor",
+    "datapulse-api",
+    "datapulse-worker",
+]
+
+[tool.uv]
+# The workspace root is not a distributable package; it only ties the members together.
+package = false
+
+[tool.uv.workspace]
+members = ["packages/*", "apps/api", "apps/worker"]
+
+[tool.uv.sources]
+datapulse-core = { workspace = true }
+datapulse-simulator = { workspace = true }
+datapulse-ingestion = { workspace = true }
+datapulse-profiling = { workspace = true }
+datapulse-quality = { workspace = true }
+datapulse-anomaly = { workspace = true }
+datapulse-lineage = { workspace = true }
+datapulse-agents = { workspace = true }
+datapulse-rag = { workspace = true }
+datapulse-executor = { workspace = true }
+datapulse-api = { workspace = true }
+datapulse-worker = { workspace = true }

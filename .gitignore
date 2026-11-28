@@ -1,0 +1,44 @@
+# Secrets and local configuration
+.env
+.env.*
+!.env.example
+
+# Local data and warehouses
+data/
+*.duckdb
+*.duckdb.wal
+
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.ruff_cache/
+.pyright/
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+
+# Node / Next.js
+node_modules/
+.next/
+out/
+*.tsbuildinfo
+
+# Evaluation reports (generated)
+evals/reports/*.json
+
+# dbt artifacts
+target/
+dbt_packages/
+logs/
+
+# Editors and OS
+.idea/
+.vscode/
+*.swp
+.DS_Store

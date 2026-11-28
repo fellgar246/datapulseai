@@ -1,0 +1,115 @@
+version = 1
+revision = 3
+requires-python = "==3.12.*"
+
+[manifest]
+members = [
+    "datapulse-agents",
+    "datapulse-ai",
+    "datapulse-anomaly",
+    "datapulse-api",
+    "datapulse-core",
+    "datapulse-executor",
+    "datapulse-ingestion",
+    "datapulse-lineage",
+    "datapulse-profiling",
+    "datapulse-quality",
+    "datapulse-rag",
+    "datapulse-simulator",
+    "datapulse-worker",
+]
+
+[[package]]
+name = "datapulse-agents"
+version = "0.1.0"
+source = { editable = "packages/agents" }
+
+[[package]]
+name = "datapulse-ai"
+version = "0.1.0"
+source = { virtual = "." }
+dependencies = [
+    { name = "datapulse-agents" },
+    { name = "datapulse-anomaly" },
+    { name = "datapulse-api" },
+    { name = "datapulse-core" },
+    { name = "datapulse-executor" },
+    { name = "datapulse-ingestion" },
+    { name = "datapulse-lineage" },
+    { name = "datapulse-profiling" },
+    { name = "datapulse-quality" },
+    { name = "datapulse-rag" },
+    { name = "datapulse-simulator" },
+    { name = "datapulse-worker" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "datapulse-agents", editable = "packages/agents" },
+    { name = "datapulse-anomaly", editable = "packages/anomaly" },
+    { name = "datapulse-api", editable = "apps/api" },
+    { name = "datapulse-core", editable = "packages/core" },
+    { name = "datapulse-executor", editable = "packages/executor" },
+    { name = "datapulse-ingestion", editable = "packages/ingestion" },
+    { name = "datapulse-lineage", editable = "packages/lineage" },
+    { name = "datapulse-profiling", editable = "packages/profiling" },
+    { name = "datapulse-quality", editable = "packages/quality" },
+    { name = "datapulse-rag", editable = "packages/rag" },
+    { name = "datapulse-simulator", editable = "packages/simulator" },
+    { name = "datapulse-worker", editable = "apps/worker" },
+]
+
+[[package]]
+name = "datapulse-anomaly"
+version = "0.1.0"
+source = { editable = "packages/anomaly" }
+
+[[package]]
+name = "datapulse-api"
+version = "0.1.0"
+source = { editable = "apps/api" }
+
+[[package]]
+name = "datapulse-core"
+version = "0.1.0"
+source = { editable = "packages/core" }
+
+[[package]]
+name = "datapulse-executor"
+version = "0.1.0"
+source = { editable = "packages/executor" }
+
+[[package]]
+name = "datapulse-ingestion"
+version = "0.1.0"
+source = { editable = "packages/ingestion" }
+
+[[package]]
+name = "datapulse-lineage"
+version = "0.1.0"
+source = { editable = "packages/lineage" }
+
+[[package]]
+name = "datapulse-profiling"
+version = "0.1.0"
+source = { editable = "packages/profiling" }
+
+[[package]]
+name = "datapulse-quality"
+version = "0.1.0"
+source = { editable = "packages/quality" }
+
+[[package]]
+name = "datapulse-rag"
+version = "0.1.0"
+source = { editable = "packages/rag" }
+
+[[package]]
+name = "datapulse-simulator"
+version = "0.1.0"
+source = { editable = "packages/simulator" }
+
+[[package]]
+name = "datapulse-worker"
+version = "0.1.0"
+source = { editable = "apps/worker" }

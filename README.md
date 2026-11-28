@@ -1,0 +1,147 @@
+# DataPulse AI
+
+DataPulse AI closes the full loop of a data incident: **detect → investigate → propose → approve → execute → verify → learn**.
+
+- **Detects** freshness, volume, schema, distribution and business-rule failures on every pipeline run.
+- **Groups** alerts into incidents using lineage, so twelve downstream alerts become one incident with one cause.
+- **Investigates** with a root cause analysis (RCA) agent that queries the warehouse read-only, walks the lineage graph, reviews recent changes and searches runbooks and postmortems.
+- **Proposes** a typed fix (SQL patch, backfill, config change, new rule) with a dry-run and a rollback plan. **It never executes anything without human approval.**
+- **Learns**: every resolved incident produces a postmortem that is indexed and improves future investigations.
+
+A built-in **pipeline simulator** injects failures with a known ground truth, which makes the agents measurable: root cause accuracy, time to detection and cost per investigation are reported by an evaluation harness instead of judged by eye.
+
+> **Status:** early development. The repository currently contains the workspace skeleton and the architecture decision records.
+
+## Architecture
+
+The platform is split into five planes. The **data plane** produces and transforms data; the **control plane** measures and validates it; the **intelligence plane** investigates and proposes fixes; the **human plane** approves and executes them; **observability** spans all of them.
+
+```mermaid
+flowchart LR
+  subgraph DP["Data plane"]
+    SIM["Pipeline simulator<br/>+ fault injector"] --> SRC["Sources<br/>Postgres · CSV · REST"]
+    SRC --> ING["Ingestion<br/>Dagster assets"]
+    ING --> WH[("DuckDB warehouse<br/>raw → staging → marts")]
+    DBT["dbt models"] --> WH
+  end
+
+  subgraph CP["Control plane"]
+    PROF["Profiler"]
+    QE["Quality rules engine"]
+    AD["Anomaly detector"]
+    LIN["Lineage service"]
+    META[("Metadata store<br/>Postgres + pgvector")]
+  end
+
+  subgraph IP["Intelligence plane"]
+    INC["Incident manager"]
+    ORCH["Agent orchestrator<br/>LangGraph"]
+    RCA["RCA agent"]
+    SQLA["SQL agent"]
+    REM["Remediation agent"]
+    RAG["Knowledge service"]
+    LLM["Claude API"]
+  end
+
+  subgraph HP["Human plane"]
+    API["FastAPI"]
+    WEB["Next.js console"]
+    EXE["Executor<br/>sandbox + rollback"]
+  end
+
+  WH --> PROF
+  WH --> QE
+  PROF --> AD
+  QE --> INC
+  AD --> INC
+  ING -.->|OpenLineage| LIN
+  DBT -.->|manifest.json| LIN
+  LIN --> META
+  PROF --> META
+  INC --> ORCH
+  ORCH --> RCA
+  ORCH --> SQLA
+  ORCH --> REM
+  ORCH --- LLM
+  RCA --> RAG
+  RCA -->|read-only SQL| WH
+  RCA --> LIN
+  REM --> API
+  API --- WEB
+  API -->|approved plan| EXE
+  EXE --> WH
+
+  OBS["Observability<br/>OTel · Prometheus · Grafana · Langfuse"]
+  API -.-> OBS
+  ORCH -.-> OBS
+  ING -.-> OBS
+```
+
+**Key principle:** agents never hold write credentials. Only the executor, a separate service, writes to data, and only plans a human has approved.
+
+## Tech stack
+
+| Layer | Choice |
+|---|---|
+| Language and tooling | Python 3.12, uv workspace, ruff, pyright |
+| API | FastAPI, Pydantic v2, SQLAlchemy 2, Alembic |
+| Demo warehouse | DuckDB, behind a `Warehouse` interface |
+| Metadata and vectors | Postgres 16 + pgvector |
+| Orchestration and transformation | Dagster, dbt-core + dbt-duckdb |
+| Lineage | OpenLineage, dbt manifest, sqlglot |
+| Agents | LangGraph + Anthropic SDK (Claude) |
+| Workers | Redis + arq |
+| Observability | OpenTelemetry, Prometheus, Grafana, Langfuse |
+| Console | Next.js, TypeScript, shadcn/ui, React Flow |
+| Infrastructure | Docker Compose, GitHub Actions |
+
+The reasoning behind each major choice is recorded in the [architecture decision records](docs/adr/README.md).
+
+## Repository layout
+
+```
+data-pulse-ai/
+├── apps/
+│   ├── api/          # FastAPI backend
+│   ├── worker/       # Background workers: investigations, executions
+│   └── web/          # Next.js console
+├── packages/         # uv workspace libraries
+│   ├── core/         # Domain models, configuration, database, interfaces
+│   ├── simulator/    # ShopFlow data generator and fault injector
+│   ├── ingestion/    # Connectors, data contracts, idempotent loading
+│   ├── profiling/    # Table and column metric profiler
+│   ├── quality/      # Rules engine compiled to SQL
+│   ├── anomaly/      # Detectors and incident grouping
+│   ├── lineage/      # Lineage graph construction and queries
+│   ├── agents/       # LangGraph agents and their read-only tools
+│   ├── rag/          # Knowledge indexing, hybrid search, citations
+│   └── executor/     # Sandbox, verification, rollback
+├── docs/
+│   ├── adr/          # Architecture decision records
+│   └── ui-guidelines.md
+├── pyproject.toml    # uv workspace root
+└── README.md
+```
+
+## Getting started
+
+Requirements: [uv](https://docs.astral.sh/uv/) and Python 3.12 (uv can install it with `uv python install 3.12`).
+
+```bash
+uv sync
+```
+
+This creates `.venv/` and installs every workspace package in editable mode. Check that a package imports:
+
+```bash
+uv run python -c "import datapulse_core"
+```
+
+## Documentation
+
+- [Architecture decision records](docs/adr/README.md)
+- [UI guidelines](docs/ui-guidelines.md)
+
+## License
+
+[MIT](LICENSE)

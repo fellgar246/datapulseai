@@ -1,0 +1,10 @@
+[project]
+name = "datapulse-rag"
+version = "0.1.0"
+description = "Knowledge indexing, hybrid search and citations."
+requires-python = ">=3.12,<3.13"
+dependencies = []
+
+[build-system]
+requires = ["uv_build>=0.9,<0.10"]
+build-backend = "uv_build"
