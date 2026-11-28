@@ -116,10 +116,12 @@ data-pulse-ai/
 │   ├── agents/       # LangGraph agents and their read-only tools
 │   ├── rag/          # Knowledge indexing, hybrid search, citations
 │   └── executor/     # Sandbox, verification, rollback
+├── infra/docker/    # Container configuration (Postgres bootstrap)
 ├── docs/
 │   ├── adr/          # Architecture decision records
 │   └── ui-guidelines.md
 ├── tests/            # Cross-package, integration and end-to-end tests
+├── docker-compose.yml # Local services
 ├── Makefile          # Developer commands (`make help`)
 ├── pyproject.toml    # uv workspace root
 └── README.md
@@ -138,6 +140,26 @@ This runs `uv sync`, which creates `.venv/` and installs every workspace package
 ```bash
 make hooks
 ```
+
+### Local services
+
+Postgres 16 with pgvector (metadata store) and Redis (task queue) run with Docker Compose. Copy the example configuration and start the `core` profile:
+
+```bash
+cp .env.example .env
+docker compose --profile core up -d --wait
+```
+
+On the first start, `infra/docker/postgres/init.sql` enables pgvector and creates one login role per component, each with the least privileges it needs:
+
+| Role | Used by |
+|---|---|
+| `datapulse_api` | API backend |
+| `datapulse_agent` | AI agents (read-only sessions with a statement timeout) |
+| `datapulse_executor` | Executor that applies approved remediation plans |
+| `datapulse_pipeline` | Ingestion and transformation pipelines |
+
+Both services listen on `127.0.0.1` only. If port 5432 or 6379 is already in use, set `DATAPULSE_POSTGRES_PORT` or `DATAPULSE_REDIS_PORT` in `.env` and update the connection URLs to match. Roles and passwords are created only when the data volume is empty; after changing them, reset the volume with `docker compose --profile core down -v`.
 
 ## Development
 

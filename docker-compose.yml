@@ -1,0 +1,54 @@
+# Local stack for DataPulse AI.
+#
+#   docker compose --profile core up -d   # metadata store and task queue
+#
+# Every service belongs to the `core` profile and is also part of `full`,
+# which later adds observability and the console. Values come from `.env`
+# (copy `.env.example` to get started).
+
+name: datapulse
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    profiles: [core, full]
+    environment:
+      POSTGRES_DB: datapulse
+      POSTGRES_USER: datapulse_admin
+      POSTGRES_PASSWORD: ${DATAPULSE_POSTGRES_PASSWORD:?set DATAPULSE_POSTGRES_PASSWORD in .env}
+      # Read by init.sql to create the least-privilege application roles.
+      DATAPULSE_DB_API_PASSWORD: ${DATAPULSE_DB_API_PASSWORD:?set DATAPULSE_DB_API_PASSWORD in .env}
+      DATAPULSE_DB_AGENT_PASSWORD: ${DATAPULSE_DB_AGENT_PASSWORD:?set DATAPULSE_DB_AGENT_PASSWORD in .env}
+      DATAPULSE_DB_EXECUTOR_PASSWORD: ${DATAPULSE_DB_EXECUTOR_PASSWORD:?set DATAPULSE_DB_EXECUTOR_PASSWORD in .env}
+      DATAPULSE_DB_PIPELINE_PASSWORD: ${DATAPULSE_DB_PIPELINE_PASSWORD:?set DATAPULSE_DB_PIPELINE_PASSWORD in .env}
+    ports:
+      - "127.0.0.1:${DATAPULSE_POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./infra/docker/postgres/init.sql:/docker-entrypoint-initdb.d/10-init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U datapulse_admin -d datapulse"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 10s
+    restart: unless-stopped
+
+  redis:
+    image: redis:8.2-alpine
+    profiles: [core, full]
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "127.0.0.1:${DATAPULSE_REDIS_PORT:-6379}:6379"
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+volumes:
+  postgres-data:
+  redis-data:
