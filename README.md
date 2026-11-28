@@ -117,6 +117,7 @@ data-pulse-ai/
 │   ├── rag/          # Knowledge indexing, hybrid search, citations
 │   └── executor/     # Sandbox, verification, rollback
 ├── infra/docker/    # Container configuration (Postgres bootstrap)
+├── migrations/      # Alembic migrations of the metadata store
 ├── docs/
 │   ├── adr/          # Architecture decision records
 │   └── ui-guidelines.md
@@ -159,6 +160,14 @@ On the first start, `infra/docker/postgres/init.sql` enables pgvector and create
 | `datapulse_executor` | Executor that applies approved remediation plans |
 | `datapulse_pipeline` | Ingestion and transformation pipelines |
 
+Then create the metadata schema:
+
+```bash
+make migrate
+```
+
+Migrations run as the database owner through `DATAPULSE_DB_MIGRATION_URL` and grant each role its table privileges; the application itself never connects as the owner. After changing the models in `packages/core/src/datapulse_core/db/tables.py`, generate a migration with `make migration m="describe the change"` and review it before committing.
+
 Both services listen on `127.0.0.1` only. If port 5432 or 6379 is already in use, set `DATAPULSE_POSTGRES_PORT` or `DATAPULSE_REDIS_PORT` in `.env` and update the connection URLs to match. Roles and passwords are created only when the data volume is empty; after changing them, reset the volume with `docker compose --profile core down -v`.
 
 ## Development
@@ -171,10 +180,12 @@ Both services listen on `127.0.0.1` only. If port 5432 or 6379 is already in use
 | `make test` | Run the test suite, excluding tests that call a real LLM |
 | `make test-llm` | Run only the tests marked `llm` (needs an API key) |
 | `make cov` | Run the tests with a coverage report |
+| `make migrate` | Apply database migrations |
+| `make migration m="..."` | Generate a migration from model changes |
 | `make check` | Run lint, typecheck and tests |
 | `make pre-commit` | Run every pre-commit hook on all files |
 
-Tests are tagged with the `unit`, `integration`, `e2e` and `llm` markers, for example `uv run pytest -m unit`. The pre-commit hooks run ruff, gitleaks secret scanning and YAML, TOML and JSON validation.
+Tests are tagged with the `unit`, `integration`, `e2e` and `llm` markers, for example `uv run pytest -m unit`. Integration tests start their own disposable Postgres with [testcontainers](https://testcontainers.com/) and are skipped when Docker is not available. The pre-commit hooks run ruff, gitleaks secret scanning and YAML, TOML and JSON validation.
 
 ## Documentation
 

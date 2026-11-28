@@ -10,6 +10,9 @@ Shared foundations for every DataPulse AI package: configuration, structured log
 | `datapulse_core.logging` | `configure_logging()`, `get_logger()` and `bind_context()` for JSON logs |
 | `datapulse_core.errors` | `DataPulseError` and its subclasses, each with a stable `code` and HTTP `status` |
 | `datapulse_core.ids` | `new_id()` (UUID v7) and `id_timestamp()` |
+| `datapulse_core.models` | Shared literal types (`Severity`, `IncidentStatus`, `RuleType`, …) |
+| `datapulse_core.db.tables` | SQLAlchemy models of the metadata store |
+| `datapulse_core.db.session` | `create_db_engine()`, `create_session_factory()` and `session_scope()` |
 
 ## Configuration
 
@@ -55,3 +58,31 @@ Codes are a public contract: add new subclasses for new cases instead of changin
 ## Identifiers
 
 `new_id()` returns a UUID v7. IDs sort by creation time, and within a process they are strictly increasing even when created in the same millisecond, which keeps primary-key indexes compact.
+
+## Metadata store
+
+The metadata store is Postgres 16 with pgvector. `datapulse_core.db.tables` defines its 20 tables; the schema itself is owned by the Alembic migrations in [`migrations/`](../../migrations), and a test checks that both stay in sync.
+
+- Every table has a UUID v7 `id` and UTC `created_at` / `updated_at` columns.
+- Enumerated columns are `text` with CHECK constraints generated from `datapulse_core.models`, so adding a value is a constraint change rather than an `ALTER TYPE`.
+- Constraint and index names are deterministic (`pk_`, `uq_`, `ck_`, `fk_`, `ix_` prefixes).
+- `doc_chunks` stores a 384-dimension `embedding` with an HNSW cosine index and a generated `search_vector` for full-text search.
+
+Each component connects with its own role and only gets the privileges it needs:
+
+| Role | Access |
+|---|---|
+| `datapulse_api` | Read and write all metadata; `audit_log` is insert-only |
+| `datapulse_agent` | Read-only access to the catalog, lineage, runs, profiles, quality, anomalies, incidents and knowledge base; no access to users, the audit log, approvals or plans. Sessions are read-only. |
+| `datapulse_executor` | Update remediation plans, read approvals, rules and datasets, append to the audit log |
+| `datapulse_pipeline` | Write pipeline runs, profiles, check results and lineage; read datasets, columns and rules |
+
+```python
+from datapulse_core.db.session import create_db_engine, create_session_factory, session_scope
+from datapulse_core.db.tables import Incident
+from datapulse_core.settings import get_settings
+
+factory = create_session_factory(create_db_engine(get_settings().db_url))
+with session_scope(factory) as session:
+    open_incidents = session.query(Incident).filter_by(status="open").all()
+```

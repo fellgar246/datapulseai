@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help install hooks lint fmt typecheck test test-llm cov pre-commit check clean
+.PHONY: help install hooks lint fmt typecheck test test-llm cov migrate migration pre-commit check clean
 
 UV := uv run --frozen
 
@@ -31,6 +31,13 @@ test-llm: ## Run only the tests that call a real LLM (needs an API key)
 
 cov: ## Run tests with a coverage report for packages and apps
 	$(UV) pytest -m "not llm" --cov=packages --cov=apps --cov-report=term-missing
+
+migrate: ## Apply database migrations up to the latest revision
+	$(UV) alembic upgrade head
+
+migration: ## Create a migration from model changes: make migration m="add x"
+	@test -n "$(m)" || { echo 'usage: make migration m="describe the change"'; exit 1; }
+	$(UV) alembic revision --autogenerate -m "$(m)"
 
 pre-commit: ## Run every pre-commit hook on all files
 	$(UV) pre-commit run --all-files

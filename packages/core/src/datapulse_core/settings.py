@@ -26,6 +26,7 @@ from pydantic import (
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from datapulse_core.errors import ConfigurationError
+from datapulse_core.models import Severity
 
 __all__ = ["Settings", "get_settings", "load_settings"]
 
@@ -36,7 +37,6 @@ WarehouseKind = Literal["duckdb", "athena"]
 LLMProviderName = Literal["anthropic", "bedrock", "cassette"]
 LLMMode = Literal["live", "record", "replay"]
 EmbeddingsProviderName = Literal["local", "bedrock", "hash"]
-IncidentSeverity = Literal["low", "medium", "high", "critical"]
 
 PositiveInt = Annotated[int, Field(gt=0)]
 Probability = Annotated[float, Field(ge=0.0, le=1.0)]
@@ -100,7 +100,7 @@ class Settings(BaseSettings):
 
     embeddings_provider: EmbeddingsProviderName = "local"
 
-    incident_min_severity: IncidentSeverity = "medium"
+    incident_min_severity: Severity = "medium"
     """Lowest severity that opens an incident."""
     incident_group_window_ticks: PositiveInt = 3
     """Pipeline ticks within which related anomalies are grouped into one incident."""
