@@ -248,7 +248,7 @@ Fixed order: **title** (+ status badge if applicable) → **metadata** on one li
 **References:** Supabase Observability, Vercel Observability, Databricks quality.
 
 ```
-[ Needs your attention ]  2 plans awaiting approval · 1 escalated incident        → 
+[ Needs your attention ]  2 plans awaiting approval · 1 escalated incident        →
 ┌ DATASETS HEALTHY ┐┌ OPEN INCIDENTS ┐┌ MTTD ┐┌ MTTR ┐
 │ 9 / 11           ││ 3  ▲1          ││ 1.4 t││ 18 m │
 └──────────────────┘└────────────────┘└──────┘└──────┘
@@ -333,7 +333,7 @@ RCA agent · ● Running   7 steps · 38.2 s · 41.3k tokens · $0.07   Budget �
 **References:** Graphite review, Hex notebook review, GitLab diff, Replit "Ready for review".
 
 ```
-PLAN-7 · backfill · Risk HIGH · 1 of 2 approvals                       
+PLAN-7 · backfill · Risk HIGH · 1 of 2 approvals  
 ┌ Summary ────────────────┐ ┌ Change ─────────────── [Unified|Split] ┐
 │ Incident  INC-12        │ │ - select customer_id from raw.orders   │
 │ Action    backfill      │ │ + select coalesce(customer_id, ...) ...│

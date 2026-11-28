@@ -119,6 +119,8 @@ data-pulse-ai/
 ├── docs/
 │   ├── adr/          # Architecture decision records
 │   └── ui-guidelines.md
+├── tests/            # Cross-package, integration and end-to-end tests
+├── Makefile          # Developer commands (`make help`)
 ├── pyproject.toml    # uv workspace root
 └── README.md
 ```
@@ -128,14 +130,28 @@ data-pulse-ai/
 Requirements: [uv](https://docs.astral.sh/uv/) and Python 3.12 (uv can install it with `uv python install 3.12`).
 
 ```bash
-uv sync
+make install
 ```
 
-This creates `.venv/` and installs every workspace package in editable mode. Check that a package imports:
+This runs `uv sync`, which creates `.venv/` and installs every workspace package in editable mode together with the development tools. Then install the git hooks:
 
 ```bash
-uv run python -c "import datapulse_core"
+make hooks
 ```
+
+## Development
+
+| Command | What it does |
+|---|---|
+| `make lint` | Lint with ruff and check formatting without changing files |
+| `make fmt` | Format the code and apply safe lint fixes |
+| `make typecheck` | Type-check with pyright (`strict` in `packages/` and `apps/`) |
+| `make test` | Run the test suite, excluding tests that call a real LLM |
+| `make test-llm` | Run only the tests marked `llm` (needs an API key) |
+| `make check` | Run lint, typecheck and tests |
+| `make pre-commit` | Run every pre-commit hook on all files |
+
+Tests are tagged with the `unit`, `integration`, `e2e` and `llm` markers, for example `uv run pytest -m unit`. The pre-commit hooks run ruff, gitleaks secret scanning and YAML, TOML and JSON validation.
 
 ## Documentation
 

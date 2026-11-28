@@ -1,0 +1,26 @@
+line-length = 100
+target-version = "py312"
+src = ["packages/*/src", "apps/*/src"]
+extend-exclude = ["apps/web"]
+
+[lint]
+select = [
+  "E",    # pycodestyle errors
+  "W",    # pycodestyle warnings
+  "F",    # pyflakes
+  "I",    # isort
+  "N",    # pep8-naming
+  "B",    # flake8-bugbear
+  "UP",   # pyupgrade
+  "SIM",  # flake8-simplify
+  "C4",   # flake8-comprehensions
+  "PT",   # flake8-pytest-style
+  "RUF",  # ruff-specific rules
+]
+
+[lint.isort]
+known-first-party = ["datapulse_*"]
+
+[format]
+quote-style = "double"
+docstring-code-format = true

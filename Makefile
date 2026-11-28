@@ -1,0 +1,39 @@
+.DEFAULT_GOAL := help
+.PHONY: help install hooks lint fmt typecheck test test-llm pre-commit check clean
+
+UV := uv run --frozen
+
+help: ## Show this help
+	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z_-]+:.*## / {printf "  \033[36m%-12s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
+
+install: ## Install the workspace and dev tools
+	uv sync --frozen
+
+hooks: ## Install the git pre-commit hooks
+	$(UV) pre-commit install
+
+lint: ## Lint and check formatting (no changes)
+	$(UV) ruff check .
+	$(UV) ruff format --check .
+
+fmt: ## Format code and apply safe lint fixes
+	$(UV) ruff format .
+	$(UV) ruff check --fix .
+
+typecheck: ## Type-check with pyright
+	$(UV) pyright
+
+test: ## Run tests, excluding the ones that call a real LLM
+	$(UV) pytest -m "not llm"
+
+test-llm: ## Run only the tests that call a real LLM (needs an API key)
+	$(UV) pytest -m llm || [ $$? -eq 5 ]  # exit code 5 means no tests were collected
+
+pre-commit: ## Run every pre-commit hook on all files
+	$(UV) pre-commit run --all-files
+
+check: lint typecheck test ## Run lint, typecheck and tests
+
+clean: ## Remove caches and build artifacts
+	rm -rf .pytest_cache .ruff_cache htmlcov .coverage coverage.xml
+	find . -type d -name __pycache__ -not -path "./.venv/*" -prune -exec rm -rf {} +

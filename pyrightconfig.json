@@ -1,0 +1,9 @@
+{
+  "include": ["packages", "apps", "tests"],
+  "exclude": ["**/node_modules", "**/__pycache__", "**/.*", "apps/web"],
+  "strict": ["packages", "apps"],
+  "pythonVersion": "3.12",
+  "venvPath": ".",
+  "venv": ".venv",
+  "reportMissingTypeStubs": "warning"
+}
