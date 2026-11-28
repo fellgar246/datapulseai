@@ -10,7 +10,7 @@ DataPulse AI closes the full loop of a data incident: **detect → investigate �
 
 A built-in **pipeline simulator** injects failures with a known ground truth, which makes the agents measurable: root cause accuracy, time to detection and cost per investigation are reported by an evaluation harness instead of judged by eye.
 
-> **Status:** early development. The foundations are in place: workspace and tooling, local services, the metadata store, core interfaces with a DuckDB warehouse, and the API skeleton.
+> **Status:** early development. The foundations are in place: workspace and tooling, local services, the metadata store, core interfaces with a DuckDB warehouse, the API skeleton and continuous integration.
 
 ## Architecture
 
@@ -118,6 +118,7 @@ data-pulse-ai/
 │   └── executor/     # Sandbox, verification, rollback
 ├── infra/docker/    # Container configuration (Postgres bootstrap)
 ├── migrations/      # Alembic migrations of the metadata store
+├── .github/workflows/ # Continuous integration
 ├── docs/
 │   ├── adr/          # Architecture decision records
 │   └── ui-guidelines.md
@@ -187,7 +188,7 @@ Both services listen on `127.0.0.1` only. If port 5432 or 6379 is already in use
 | `make typecheck` | Type-check with pyright (`strict` in `packages/` and `apps/`) |
 | `make test` | Run the test suite, excluding tests that call a real LLM |
 | `make test-llm` | Run only the tests marked `llm` (needs an API key) |
-| `make cov` | Run the tests with a coverage report |
+| `make cov` | Run the tests with a coverage report; fails below 80% |
 | `make migrate` | Apply database migrations |
 | `make migration m="..."` | Generate a migration from model changes |
 | `make api` | Run the API with auto-reload |
@@ -195,6 +196,21 @@ Both services listen on `127.0.0.1` only. If port 5432 or 6379 is already in use
 | `make pre-commit` | Run every pre-commit hook on all files |
 
 Tests are tagged with the `unit`, `integration`, `e2e` and `llm` markers, for example `uv run pytest -m unit`. Integration tests start their own disposable Postgres with [testcontainers](https://testcontainers.com/) and are skipped when Docker is not available. The pre-commit hooks run ruff, gitleaks secret scanning and YAML, TOML and JSON validation.
+
+## Continuous integration
+
+[`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs on every pull request and on pushes to `main`:
+
+| Job | What it checks |
+|---|---|
+| Lint and type-check | `make lint` (ruff, formatting, import rules), `make typecheck` and the pre-commit hooks |
+| Secret scan | gitleaks over the full git history |
+| Tests (ubuntu-latest) | `make cov` against a Postgres + pgvector service container bootstrapped with `init.sql` |
+| Tests (macos-latest) | `make cov`; database integration tests skip because macOS runners have no Docker |
+
+Both test jobs fail if coverage of `packages/` and `apps/` drops below 80%. Third-party actions are pinned to commit SHAs.
+
+To run the integration tests against an existing database instead of a throwaway container, bootstrap it with `infra/docker/postgres/init.sql` and set `DATAPULSE_TEST_POSTGRES_URL` to its owner URL.
 
 ## Documentation
 

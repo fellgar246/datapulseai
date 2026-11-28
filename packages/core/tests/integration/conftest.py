@@ -1,4 +1,10 @@
-"""Fixtures that run a disposable Postgres with pgvector and the application roles."""
+"""Fixtures that provide a Postgres with pgvector and the application roles.
+
+By default a disposable container is started with testcontainers. Set
+`DATAPULSE_TEST_POSTGRES_URL` to the owner URL of an existing database instead (CI
+uses a service container); that database must have been bootstrapped with
+`infra/docker/postgres/init.sql` using the role passwords in `ROLE_PASSWORDS`.
+"""
 
 import os
 import time
@@ -14,6 +20,7 @@ REPO_ROOT = Path(__file__).resolve().parents[4]
 INIT_SQL = REPO_ROOT / "infra" / "docker" / "postgres" / "init.sql"
 POSTGRES_IMAGE = "pgvector/pgvector:pg16"
 ADMIN_USER = "datapulse_admin"
+EXTERNAL_URL_ENV = "DATAPULSE_TEST_POSTGRES_URL"
 ROLE_PASSWORDS = {
     "datapulse_api": "api-test",
     "datapulse_agent": "agent-test",
@@ -61,7 +68,14 @@ def _wait_until_accepting_tcp(url: str, timeout_s: float = 30.0) -> None:
 
 @pytest.fixture(scope="session")
 def database() -> Iterator[Database]:
-    """Start Postgres once per test session, bootstrapped with the real init script."""
+    """Provide Postgres once per test session, bootstrapped with the real init script."""
+    external_url = os.environ.get(EXTERNAL_URL_ENV)
+    if external_url:
+        database = Database(external_url)
+        _wait_until_accepting_tcp(database.url_for("datapulse_api"))
+        yield database
+        return
+
     # Docker Desktop exposes the daemon socket to containers at this path; without
     # it the testcontainers cleanup sidecar cannot mount the socket on macOS.
     os.environ.setdefault("TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE", "/var/run/docker.sock")
@@ -70,20 +84,22 @@ def database() -> Iterator[Database]:
     except ImportError:  # pragma: no cover
         pytest.skip("testcontainers is not installed")
 
-    container = PostgresContainer(
-        POSTGRES_IMAGE,
-        username=ADMIN_USER,
-        password="admin-test",
-        dbname="datapulse",
-        driver="psycopg",
-    )
-    for role, password in ROLE_PASSWORDS.items():
-        container.with_env(
-            f"{role.upper()}_PASSWORD".replace("DATAPULSE_", "DATAPULSE_DB_"), password
-        )
-    container.with_volume_mapping(str(INIT_SQL), "/docker-entrypoint-initdb.d/10-init.sql", "ro")
-
     try:
+        # Creating the container object already talks to the Docker daemon.
+        container = PostgresContainer(
+            POSTGRES_IMAGE,
+            username=ADMIN_USER,
+            password="admin-test",
+            dbname="datapulse",
+            driver="psycopg",
+        )
+        for role, password in ROLE_PASSWORDS.items():
+            container.with_env(
+                f"{role.upper()}_PASSWORD".replace("DATAPULSE_", "DATAPULSE_DB_"), password
+            )
+        container.with_volume_mapping(
+            str(INIT_SQL), "/docker-entrypoint-initdb.d/10-init.sql", "ro"
+        )
         container.start()
     except Exception as exc:  # pragma: no cover - depends on the host
         pytest.skip(f"Docker is not available: {exc}")

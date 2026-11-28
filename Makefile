@@ -30,8 +30,8 @@ test: ## Run tests, excluding the ones that call a real LLM
 test-llm: ## Run only the tests that call a real LLM (needs an API key)
 	$(UV) pytest -m llm || [ $$? -eq 5 ]  # exit code 5 means no tests were collected
 
-cov: ## Run tests with a coverage report for packages and apps
-	$(UV) pytest -m "not llm" --cov=packages --cov=apps --cov-report=term-missing
+cov: ## Run tests with coverage; fails below 80%
+	$(UV) pytest -m "not llm" --cov --cov-report=term-missing --cov-report=xml
 
 migrate: ## Apply database migrations up to the latest revision
 	$(UV) alembic upgrade head
