@@ -5,6 +5,7 @@ description = "ShopFlow synthetic data generator and fault injector."
 requires-python = ">=3.12,<3.13"
 dependencies = [
     "datapulse-core",
+    "duckdb>=2.0.1",
     "faker>=40.63.0",
 ]
 

@@ -314,12 +314,14 @@ version = "0.1.0"
 source = { editable = "packages/simulator" }
 dependencies = [
     { name = "datapulse-core" },
+    { name = "duckdb" },
     { name = "faker" },
 ]
 
 [package.metadata]
 requires-dist = [
     { name = "datapulse-core", editable = "packages/core" },
+    { name = "duckdb", specifier = ">=2.0.1" },
     { name = "faker", specifier = ">=40.63.0" },
 ]
 

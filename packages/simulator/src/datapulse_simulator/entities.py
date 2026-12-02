@@ -18,12 +18,20 @@ from types import MappingProxyType
 from typing import Any, Literal, get_args
 
 __all__ = [
+    "CHANNELS",
     "COUNTRIES",
+    "PAYMENT_METHODS",
     "PII",
     "PII_METADATA_KEY",
     "PRODUCT_CATEGORIES",
+    "Channel",
     "Country",
     "Customer",
+    "Order",
+    "OrderStatus",
+    "Payment",
+    "PaymentMethod",
+    "PaymentStatus",
     "Product",
     "ProductCategory",
     "column_names",
@@ -38,8 +46,20 @@ Country = Literal["US", "MX", "BR", "GB", "DE", "ES"]
 
 ProductCategory = Literal["electronics", "home", "apparel", "beauty", "sports", "books"]
 
+Channel = Literal["web", "mobile_app", "marketplace"]
+"""Where an order was placed."""
+
+OrderStatus = Literal["placed", "cancelled"]
+"""`cancelled` orders are the ones whose payment failed."""
+
+PaymentMethod = Literal["card", "paypal", "bank_transfer", "gift_card"]
+
+PaymentStatus = Literal["captured", "failed"]
+
 COUNTRIES: tuple[Country, ...] = get_args(Country)
 PRODUCT_CATEGORIES: tuple[ProductCategory, ...] = get_args(ProductCategory)
+CHANNELS: tuple[Channel, ...] = get_args(Channel)
+PAYMENT_METHODS: tuple[PaymentMethod, ...] = get_args(PaymentMethod)
 
 
 PII = MappingProxyType({PII_METADATA_KEY: True})
@@ -70,6 +90,41 @@ class Product:
     category: ProductCategory
     price: Decimal
     is_active: bool
+    created_at: datetime
+    updated_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class Order:
+    """A single-item order (published to the Postgres source).
+
+    `country` is the customer's country. `amount` is `quantity` times the unit price,
+    in `currency` (an ISO 4217 code; the healthy source always reports USD).
+    """
+
+    order_id: int
+    customer_id: int
+    product_id: int
+    quantity: int
+    amount: Decimal
+    currency: str
+    country: Country
+    channel: Channel
+    status: OrderStatus
+    created_at: datetime
+    updated_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class Payment:
+    """The payment attempt for an order (published by the payments REST API)."""
+
+    payment_id: str
+    order_id: int
+    amount: Decimal
+    currency: str
+    method: PaymentMethod
+    status: PaymentStatus
     created_at: datetime
     updated_at: datetime
 
