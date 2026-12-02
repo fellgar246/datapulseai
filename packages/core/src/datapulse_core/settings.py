@@ -66,6 +66,11 @@ class Settings(BaseSettings):
     """Connection URL of the executor role (`datapulse_executor`)."""
     db_pipeline_url: SecretStr
     """Connection URL of the pipeline role (`datapulse_pipeline`)."""
+    db_simulator_url: SecretStr | None = None
+    """Connection URL of the simulator role (`datapulse_simulator`); only the simulator needs it."""
+
+    landing_dir: Path = Path("./data/landing")
+    """Directory where the simulator drops file-based sources, such as the products CSV."""
 
     warehouse_kind: WarehouseKind = "duckdb"
     warehouse_path: Path = Path("./data/warehouse.duckdb")

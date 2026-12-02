@@ -45,6 +45,8 @@ def test_loads_required_values_and_defaults(required_env: pytest.MonkeyPatch) ->
     assert settings.env == "local"
     assert settings.warehouse_kind == "duckdb"
     assert settings.warehouse_path == Path("./data/warehouse.duckdb")
+    assert settings.db_simulator_url is None
+    assert settings.landing_dir == Path("./data/landing")
     assert settings.llm_provider == "anthropic"
     assert settings.llm_mode == "replay"
     assert settings.llm_model_reasoning == "claude-sonnet-5-5"
@@ -68,6 +70,8 @@ def test_parses_typed_overrides(required_env: pytest.MonkeyPatch) -> None:
     required_env.setenv("DATAPULSE_AGENT_MAX_COST_USD", "1.25")
     required_env.setenv("DATAPULSE_WAREHOUSE_PATH", "/tmp/wh.duckdb")
     required_env.setenv("DATAPULSE_OTEL_ENDPOINT", "http://localhost:4317")
+    required_env.setenv("DATAPULSE_DB_SIMULATOR_URL", "postgresql+psycopg://sim:pw@db/datapulse")
+    required_env.setenv("DATAPULSE_LANDING_DIR", "/tmp/landing")
 
     settings = load_settings(env_file=None)
 
@@ -76,6 +80,9 @@ def test_parses_typed_overrides(required_env: pytest.MonkeyPatch) -> None:
     assert settings.agent_max_cost_usd == pytest.approx(1.25)
     assert settings.warehouse_path == Path("/tmp/wh.duckdb")
     assert str(settings.otel_endpoint) == "http://localhost:4317/"
+    assert settings.db_simulator_url is not None
+    assert "pw" not in repr(settings.db_simulator_url)
+    assert settings.landing_dir == Path("/tmp/landing")
 
 
 @pytest.mark.unit

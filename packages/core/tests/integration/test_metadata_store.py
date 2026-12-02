@@ -13,8 +13,7 @@ from sqlalchemy.orm import Session
 
 from datapulse_core.db.base import Base
 from datapulse_core.db.tables import EMBEDDING_DIM, Dataset, DocChunk, Document, Incident
-
-from .conftest import Database
+from datapulse_core.testing.postgres import Database
 
 pytestmark = pytest.mark.integration
 

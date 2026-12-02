@@ -110,6 +110,7 @@ jobs:
           DATAPULSE_DB_AGENT_PASSWORD: agent-test
           DATAPULSE_DB_EXECUTOR_PASSWORD: executor-test
           DATAPULSE_DB_PIPELINE_PASSWORD: pipeline-test
+          DATAPULSE_DB_SIMULATOR_PASSWORD: simulator-test
         run: >-
           psql -h localhost -U datapulse_admin -d datapulse
           -v ON_ERROR_STOP=1 -f infra/docker/postgres/init.sql

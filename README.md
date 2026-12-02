@@ -159,7 +159,10 @@ On the first start, `infra/docker/postgres/init.sql` enables pgvector and create
 | `datapulse_api` | API backend |
 | `datapulse_agent` | AI agents (read-only sessions with a statement timeout) |
 | `datapulse_executor` | Executor that applies approved remediation plans |
-| `datapulse_pipeline` | Ingestion and transformation pipelines |
+| `datapulse_pipeline` | Ingestion and transformation pipelines (read-only on the ShopFlow source) |
+| `datapulse_simulator` | Pipeline simulator; owns the `shopflow_src` schema that plays the ShopFlow source database |
+
+`init.sql` only runs when the data volume is empty. After pulling a change to it, recreate the local database with `docker compose --profile core down -v` and start the stack again.
 
 Then create the metadata schema:
 

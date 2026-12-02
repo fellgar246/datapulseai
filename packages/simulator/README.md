@@ -30,6 +30,7 @@ Every generator is a pure function of its arguments: the same `seed` always yiel
 |---|---|
 | `datapulse_simulator.entities` | `Customer`, `Product`, `Order` and `Payment` source entities, their literal types, and the helpers `column_names()`, `pii_columns()` and `fingerprint()` |
 | `datapulse_simulator.clock` | `SimulationClock`, `ClockState`, the `ClockStore` protocol and its DuckDB and in-memory implementations |
+| `datapulse_simulator.sinks` | `PostgresSink` (customers and orders in `shopflow_src`) and `write_products_csv()` (product snapshots in the landing directory) |
 | `datapulse_simulator.generators` | `generate_customers()`, `generate_products()`, `generate_orders()`, `generate_payments()`, `OrderProfile` and `expected_orders()` |
 
 ```python
@@ -52,6 +53,26 @@ pii_columns(Customer)  # ("full_name", "email", "phone")
 - **Orders** arrive at a Poisson-distributed rate of `base_orders_per_hour × hourly[UTC hour] × weekly[weekday]`. The default `OrderProfile` has quiet nights, lunch and evening peaks and busier weekends, about 9,500 orders a week. Each order has one active product, the customer's country, and a channel (`web`, `mobile_app` or `marketplace`, weighted). Its amount is in USD. About 3 % are `cancelled` because their payment failed. Order IDs are `tick × 1,000,000 + n`.
 - **Payments** are one per order, for the full amount, with IDs like `pay_3f9c…`. They are processed up to five minutes after the order but always within the same tick. A payment is `failed` exactly when its order is cancelled.
 - Catalog timestamps fall within the year before the simulation `start`; order and payment timestamps fall within their tick. All are timezone-aware UTC with whole seconds.
+
+## Publishing
+
+ShopFlow exposes its data through three sources, and the simulator writes each one:
+
+- **Postgres:** `customers` and `orders` live in the `shopflow_src` schema. The `datapulse_simulator` role owns that schema; ingestion pipelines can only read it, and no other role can see it. `PostgresSink.create_tables()` creates the tables on first use (it fails with a `ConfigurationError` if the database was not bootstrapped with `init.sql`). `publish_customers()` and `publish_orders()` upsert by primary key and return how many rows were inserted or changed. Republishing a tick is therefore a no-op, and unchanged rows keep their `updated_at`. Both tables index `updated_at` for incremental extraction and declare no foreign keys, so integrity problems upstream reach the pipelines.
+- **CSV:** `write_products_csv()` writes a full product snapshot to `<landing_dir>/products/<YYYY-MM-DD>.csv`, replacing that day's file atomically. `DATAPULSE_LANDING_DIR` defaults to `./data/landing`.
+- **REST:** payments are served by a paginated API (coming next).
+
+```python
+from datapulse_core.db.session import create_db_engine
+from datapulse_core.settings import get_settings
+from datapulse_simulator.sinks import PostgresSink, write_products_csv
+
+settings = get_settings()
+sink = PostgresSink(create_db_engine(settings.db_simulator_url))
+sink.create_tables()
+sink.publish_customers(customers)
+write_products_csv(products, settings.landing_dir, start.date())
+```
 
 ## PII
 
