@@ -3,8 +3,14 @@ name = "datapulse-simulator"
 version = "0.1.0"
 description = "ShopFlow synthetic data generator and fault injector."
 requires-python = ">=3.12,<3.13"
-dependencies = []
+dependencies = [
+    "datapulse-core",
+    "faker>=40.63.0",
+]
 
 [build-system]
 requires = ["uv_build>=0.9,<0.10"]
 build-backend = "uv_build"
+
+[tool.uv.sources]
+datapulse-core = { workspace = true }
