@@ -10,9 +10,11 @@ from datapulse_simulator.faults.engine import (
     TickBatch,
 )
 from datapulse_simulator.faults.log import DuckDBFaultLog, FaultLog, FaultRecord, InMemoryFaultLog
+from datapulse_simulator.faults.mutations import DEFAULT_MUTATIONS
 from datapulse_simulator.faults.schema import Scenario, load_scenario, load_scenarios
 
 __all__ = [
+    "DEFAULT_MUTATIONS",
     "Activation",
     "DuckDBFaultLog",
     "FaultEngine",

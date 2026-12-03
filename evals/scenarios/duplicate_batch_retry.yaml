@@ -1,0 +1,19 @@
+# Scenario 2: duplicates from a retry. A retry re-sends the previous hour of
+# orders, which incremental ingestion loads a second time because it is not
+# idempotent by key.
+id: duplicate_batch_retry
+title: A retry re-sends the previous batch of orders
+target: source.orders
+start_tick: 20
+end_tick: 20
+mutation:
+  type: duplicate_batch
+  copies: 2
+ground_truth:
+  root_node: raw.orders
+  category: duplicate_ingestion
+  affected: [raw.orders, staging.stg_orders, marts.daily_revenue, marts.customer_ltv]
+expected:
+  detection_kinds: [unique, volume]
+  max_ticks_to_detect: 1
+  acceptable_actions: [sql_patch, backfill]

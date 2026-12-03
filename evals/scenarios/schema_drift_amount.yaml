@@ -1,0 +1,20 @@
+# Scenario 1: schema drift. The order system renames `amount` to `amount_cents`
+# and starts reporting cents, so the column the pipelines read disappears.
+id: schema_drift_amount
+title: Upstream renames amount to amount_cents
+target: source.orders
+start_tick: 30
+end_tick: null
+mutation:
+  type: rename_column
+  column: amount
+  new_name: amount_cents
+  transform: "value * 100"
+ground_truth:
+  root_node: source.orders
+  category: schema_change
+  affected: [raw.orders, staging.stg_orders, marts.daily_revenue]
+expected:
+  detection_kinds: [schema_change, null_rate]
+  max_ticks_to_detect: 2
+  acceptable_actions: [sql_patch, backfill]

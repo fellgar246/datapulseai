@@ -104,6 +104,11 @@ _TRANSFORM = re.compile(r"^value\s*[*/+-]\s*\d+(\.\d+)?$")
 class _Spec(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
+    @property
+    def trailing_ticks(self) -> int:
+        """Ticks after the end of the window during which the fault still has effects."""
+        return 0
+
 
 class RenameColumn(_Spec):
     """The source renames `column` to `new_name`, optionally changing its values."""
@@ -121,6 +126,8 @@ class RenameColumn(_Spec):
     def _new_name_differs(self) -> "RenameColumn":
         if self.new_name == self.column:
             raise ValueError("new_name must differ from column")
+        if self.transform is not None and re.search(r"/\s*0+(\.0+)?$", self.transform):
+            raise ValueError("transform must not divide by zero")
         return self
 
 
@@ -136,6 +143,11 @@ class DelaySource(_Spec):
 
     type: Literal["delay_source"]
     hours: Annotated[int, Field(ge=1, le=168)]
+
+    @property
+    def trailing_ticks(self) -> int:
+        """Data held back during the window keeps arriving for `hours` ticks after it."""
+        return self.hours
 
 
 class NullOut(_Spec):

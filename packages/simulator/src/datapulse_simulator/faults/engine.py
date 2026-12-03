@@ -7,15 +7,21 @@ that tick, the engine runs the scenario's mutation on the batch and writes a
 
 A scenario is active from its start tick to its end tick, both included. Its
 YAML gives the default window, `activate()` can override it, and `deactivate()`
-ends it early. Mutations are looked up by type in a registry. Each one is a
-callable that receives the batch and a `MutationContext` and returns a
-`MutationOutcome`. Its random draws come from `context.rng`, a stream derived
-from the run seed, the scenario and the tick, so re-running a tick mutates it the
-same way.
+ends it early. Some faults outlast their window: data delayed during the window
+keeps arriving afterwards, so the engine keeps calling such a mutation for its
+`trailing_ticks` after the end.
+
+Mutations are looked up by type in a registry. Each one is a callable that
+receives the batch and a `MutationContext` and returns a `MutationOutcome`. Its
+random draws come from `context.rng`, a stream derived from the run seed, the
+scenario and the tick, so re-running a tick mutates it the same way. A mutation
+that needs the rows of another tick (to re-send or release them) asks
+`context.batch_at()`, which regenerates that tick through the `history` callable
+given to the engine.
 """
 
 import random
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime
 from typing import Any, Protocol
@@ -88,17 +94,6 @@ class TickBatch:
 
 
 @dataclass(frozen=True, slots=True)
-class MutationContext:
-    """What a mutation knows about the tick it changes."""
-
-    scenario: Scenario
-    seed: int
-    tick: int
-    tick_start: datetime
-    rng: random.Random
-
-
-@dataclass(frozen=True, slots=True)
 class MutationOutcome:
     """The mutated batch, how many rows changed, and facts worth logging."""
 
@@ -110,7 +105,7 @@ class MutationOutcome:
 class Mutation(Protocol):
     """Changes a tick's batch the way a scenario describes."""
 
-    def __call__(self, batch: TickBatch, context: MutationContext) -> MutationOutcome: ...
+    def __call__(self, batch: TickBatch, context: "MutationContext") -> MutationOutcome: ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -122,14 +117,57 @@ class Activation:
     end_tick: int | None = None
 
     def covers(self, tick: int) -> bool:
-        """Whether the scenario is active at `tick`."""
+        """Whether the fault is active at `tick`."""
         return self.start_tick <= tick and (self.end_tick is None or tick <= self.end_tick)
 
+    def applies_at(self, tick: int) -> bool:
+        """Whether the mutation runs at `tick`: inside the window or its trailing ticks."""
+        last = self._last_tick
+        return self.start_tick <= tick and (last is None or tick <= last)
+
     def overlaps(self, other: "Activation") -> bool:
-        """Whether the two windows share at least one tick."""
-        return (other.end_tick is None or self.start_tick <= other.end_tick) and (
-            self.end_tick is None or other.start_tick <= self.end_tick
+        """Whether the two activations run their mutation at a common tick."""
+        mine, theirs = self._last_tick, other._last_tick
+        return (theirs is None or self.start_tick <= theirs) and (
+            mine is None or other.start_tick <= mine
         )
+
+    @property
+    def _last_tick(self) -> int | None:
+        if self.end_tick is None:
+            return None
+        return self.end_tick + self.scenario.mutation.trailing_ticks
+
+
+@dataclass(frozen=True, slots=True)
+class MutationContext:
+    """What a mutation knows about the tick it changes."""
+
+    activation: Activation
+    seed: int
+    tick: int
+    tick_start: datetime
+    rng: random.Random
+    history: Callable[[int], TickBatch] | None = None
+
+    @property
+    def scenario(self) -> Scenario:
+        """The scenario being applied."""
+        return self.activation.scenario
+
+    def batch_at(self, tick: int) -> TickBatch:
+        """Return the unmutated batch of `tick`, regenerated through the engine's history.
+
+        Raises:
+            ConfigurationError: If the engine was created without a history.
+        """
+        if self.history is None:
+            raise ConfigurationError(
+                f"mutation {self.scenario.mutation.type!r} needs the history of earlier ticks; "
+                "create the FaultEngine with history=",
+                context={"scenario_id": self.scenario.id},
+            )
+        return self.history(tick)
 
 
 class FaultEngine:
@@ -140,6 +178,8 @@ class FaultEngine:
         log: Where each application is recorded.
         mutations: Mutation implementations by mutation type.
         activations: Scenarios already active, for example restored after a restart.
+        history: Returns the unmutated batch of any tick; needed by mutations that
+            re-send or release the rows of other ticks.
     """
 
     def __init__(
@@ -149,8 +189,10 @@ class FaultEngine:
         log: FaultLog,
         mutations: Mapping[str, Mutation],
         activations: Iterable[Activation] = (),
+        history: Callable[[int], TickBatch] | None = None,
     ) -> None:
         self._seed = seed
+        self._history = history
         self._log = log
         self._mutations = dict(mutations)
         self._activations: list[Activation] = []
@@ -192,6 +234,8 @@ class FaultEngine:
 
         Activations that started earlier end at `at_tick - 1`; those that would only
         start at `at_tick` or later are dropped.
+        A fault with trailing effects still releases, after the new end, the data it
+        held back before it.
 
         Raises:
             NotFoundError: If the scenario is not active at or after `at_tick`.
@@ -214,8 +258,8 @@ class FaultEngine:
         self._activations = kept
 
     def active_at(self, tick: int) -> list[Activation]:
-        """Return the activations that cover `tick`, in the order they are applied."""
-        return [a for a in self._activations if a.covers(tick)]
+        """Return the activations whose mutation runs at `tick`, in the order they are applied."""
+        return [a for a in self._activations if a.applies_at(tick)]
 
     def apply(self, batch: TickBatch) -> TickBatch:
         """Apply every scenario active at the batch's tick, record each, and return the result.
@@ -226,11 +270,12 @@ class FaultEngine:
         for activation in self.active_at(batch.tick):
             scenario = activation.scenario
             context = MutationContext(
-                scenario=scenario,
+                activation=activation,
                 seed=self._seed,
                 tick=batch.tick,
                 tick_start=batch.tick_start,
                 rng=derive_rng(self._seed, f"fault:{scenario.id}:{batch.tick}"),
+                history=self._history,
             )
             outcome = self._mutations[scenario.mutation.type](batch, context)
             if outcome.batch.tick != batch.tick or outcome.rows_affected < 0:

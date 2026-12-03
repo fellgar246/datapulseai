@@ -1,0 +1,19 @@
+# Scenario 4: null explosion in a foreign key. An extractor bug loses
+# `customer_id` on 30% of the orders.
+id: null_customer_fk
+title: Extractor loses customer_id on 30% of orders
+target: source.orders
+start_tick: 24
+end_tick: 30
+mutation:
+  type: null_out
+  column: customer_id
+  fraction: 0.3
+ground_truth:
+  root_node: source.orders
+  category: upstream_bug
+  affected: [raw.orders, staging.stg_orders, marts.customer_ltv]
+expected:
+  detection_kinds: [null_rate, not_null]
+  max_ticks_to_detect: 2
+  acceptable_actions: [quarantine, add_rule]

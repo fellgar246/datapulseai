@@ -1,0 +1,18 @@
+# Scenario 3: late data. The payment provider's export job falls behind, so six
+# hours of payments arrive six hours late.
+id: late_payments
+title: Payments arrive six hours late
+target: source.payments
+start_tick: 24
+end_tick: 29
+mutation:
+  type: delay_source
+  hours: 6
+ground_truth:
+  root_node: source.payments
+  category: late_data
+  affected: [raw.payments, staging.stg_payments, marts.daily_revenue]
+expected:
+  detection_kinds: [freshness, volume]
+  max_ticks_to_detect: 3
+  acceptable_actions: [rerun, notify_owner]

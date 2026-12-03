@@ -116,7 +116,8 @@ data-pulse-ai/
 │   ├── agents/       # LangGraph agents and their read-only tools
 │   ├── rag/          # Knowledge indexing, hybrid search, citations
 │   └── executor/     # Sandbox, verification, rollback
-├── infra/docker/    # Container configuration (Postgres bootstrap)
+├── evals/scenarios/ # Fault scenarios with their ground truth
+├── infra/docker/    # Container configuration (Postgres bootstrap, Python image)
 ├── migrations/      # Alembic migrations of the metadata store
 ├── .github/workflows/ # Continuous integration
 ├── docs/
