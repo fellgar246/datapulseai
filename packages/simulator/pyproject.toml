@@ -8,6 +8,7 @@ dependencies = [
     "duckdb>=2.0.1",
     "faker>=40.63.0",
     "fastapi>=0.165.0",
+    "pyyaml>=6.0.4",
     "uvicorn[standard]>=0.54.0",
 ]
 

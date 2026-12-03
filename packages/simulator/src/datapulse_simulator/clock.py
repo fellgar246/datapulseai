@@ -19,6 +19,7 @@ from typing import Protocol, runtime_checkable
 import duckdb
 
 from datapulse_core.errors import ConflictError, InvalidInputError
+from datapulse_simulator._duckdb import ensure_sim_table
 
 __all__ = [
     "TICK",
@@ -121,28 +122,18 @@ class DuckDBClockStore:
 
     @staticmethod
     def _ensure_table(connection: duckdb.DuckDBPyConnection) -> str:
-        """Create `sim.clock` if needed and return its fully qualified name.
-
-        DuckDB names the catalog after the file, so a file called `sim.duckdb` makes
-        a bare `sim.clock` ambiguous; qualifying with the catalog avoids that.
-        """
-        row = connection.execute("select current_database()").fetchone()
-        catalog = '"' + str(row[0] if row else "memory").replace('"', '""') + '"'
-        table = f"{catalog}.sim.clock"
-        connection.execute(f"create schema if not exists {catalog}.sim")
         # Timestamps are stored as naive UTC so reading them needs no timezone package.
-        connection.execute(
-            f"""
-            create table if not exists {table} (
-                name varchar primary key,
-                seed bigint not null,
-                start_utc timestamp not null,
-                current_tick integer not null check (current_tick >= 0),
-                updated_at timestamptz not null
-            )
+        return ensure_sim_table(
+            connection,
+            "clock",
             """
+            name varchar primary key,
+            seed bigint not null,
+            start_utc timestamp not null,
+            current_tick integer not null check (current_tick >= 0),
+            updated_at timestamptz not null
+            """,
         )
-        return table
 
 
 class SimulationClock:

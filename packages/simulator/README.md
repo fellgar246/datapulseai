@@ -1,6 +1,6 @@
 # datapulse-simulator
 
-Synthetic data for ShopFlow, the fictional e-commerce company that DataPulse AI monitors. The simulator produces the source datasets (`customers`, `products`, `orders` and `payments`) hour by hour and, in later iterations, injects faults with a known root cause so the platform can be measured objectively.
+Synthetic data for ShopFlow, the fictional e-commerce company that DataPulse AI monitors. The simulator produces the source datasets (`customers`, `products`, `orders` and `payments`) hour by hour and injects faults with a known root cause so the platform can be measured objectively.
 
 ## Ticks and the clock
 
@@ -31,6 +31,7 @@ Every generator is a pure function of its arguments: the same `seed` always yiel
 | `datapulse_simulator.entities` | `Customer`, `Product`, `Order` and `Payment` source entities, their literal types, and the helpers `column_names()`, `pii_columns()` and `fingerprint()` |
 | `datapulse_simulator.clock` | `SimulationClock`, `ClockState`, the `ClockStore` protocol and its DuckDB and in-memory implementations |
 | `datapulse_simulator.sinks` | `PostgresSink` (customers and orders in `shopflow_src`), `write_products_csv()` (product snapshots in the landing directory), and the payments API: `create_app()`, `ChaosConfig`, the `PaymentStore` protocol and its Postgres and in-memory implementations |
+| `datapulse_simulator.faults` | `load_scenario()` and `load_scenarios()` for scenario files, `FaultEngine`, `TickBatch`, the `Mutation` protocol, and the fault log (`FaultRecord`, `DuckDBFaultLog`, `InMemoryFaultLog`) |
 | `datapulse_simulator.generators` | `generate_customers()`, `generate_products()`, `generate_orders()`, `generate_payments()`, `OrderProfile` and `expected_orders()` |
 
 ```python
@@ -113,6 +114,54 @@ Latency and failures are off by default. These variables make `GET /payments` sl
 | `DATAPULSE_SIM_API_SEED` | Seed of the random draws, for reproducible runs |
 
 In tests, build the app in-process with `create_app(InMemoryPaymentStore(payments), chaos=ChaosConfig(error_rate=0.2, seed=1))`.
+
+## Faults
+
+Faults are described by scenario files in `evals/scenarios/<id>.yaml`. Each one names the source it breaks, when, how, and the root cause the platform should find:
+
+```yaml
+id: null_customer_fk
+title: Extractor drops customer_id on part of the orders
+target: source.orders
+start_tick: 24
+end_tick: 30              # null keeps it active until deactivated
+mutation:
+  type: null_out
+  column: customer_id
+  fraction: 0.3
+ground_truth:
+  root_node: source.orders
+  category: upstream_bug
+  affected: [raw.orders, staging.stg_orders, marts.customer_ltv]
+expected:
+  detection_kinds: [null_rate]
+  max_ticks_to_detect: 2
+  acceptable_actions: [quarantine, add_rule]
+```
+
+`load_scenario()` validates a file against a strict schema: unknown keys are errors, and the scenario `id` must match the file name. Every problem is reported with its field path (for example `mutation.new_name: Field required`), and YAML syntax errors include the line. A data mutation targets one of `source.customers`, `source.products`, `source.orders` or `source.payments`, while `alter_model` targets a `staging` or `marts` model. Node IDs follow the lineage convention `<layer>.<name>[.<column>]`. Ground-truth categories, detection kinds and remediation actions use the platform's own enumerations.
+
+| Mutation | Parameters |
+|---|---|
+| `rename_column` | `column`, `new_name`, optional `transform` such as `value * 100` |
+| `duplicate_batch` | `copies` (default 2) |
+| `delay_source` | `hours` the data arrives late |
+| `null_out` | `column`, `fraction` of rows |
+| `change_unit` | `column`, `factor`, optional `where` filter and `currency` |
+| `drop_partition` | `column`, `value` of the rows that go missing |
+| `alter_model` | `model`, `patch` file relative to the scenario |
+
+`FaultEngine` applies the active scenarios to each tick. A runner wraps the generated rows in a `TickBatch`, calls `engine.apply(batch)` and publishes the result. A scenario is active from `start_tick` to `end_tick`, both included. `activate()` uses the file's window unless it is given another one, and `deactivate(id, at_tick=n)` stops it from tick *n* on. When several scenarios are active they are applied in order of start tick, each to the output of the previous one. Mutations are looked up by type in the registry passed to the engine; activating a scenario whose mutation type has no implementation fails right away. Each mutation draws from a random stream derived from the run seed, the scenario and the tick, so a re-run tick is mutated identically.
+
+Every application writes one `FaultRecord` to the fault log: the seed, scenario, tick, mutation, target, ground-truth root cause and affected nodes, the number of rows affected, and mutation-specific details. `DuckDBFaultLog` keeps them in the `sim.fault_log` table of `sim.duckdb`, next to the clock, keyed by seed, scenario and tick, so a re-run tick replaces its record. Only the evaluator reads the log; the agents never see it.
+
+```python
+from datapulse_simulator.faults import DuckDBFaultLog, FaultEngine, TickBatch, load_scenario
+
+engine = FaultEngine(seed=42, log=DuckDBFaultLog("data/sim.duckdb"), mutations=mutations)
+engine.activate(load_scenario("evals/scenarios/null_customer_fk.yaml"))
+batch = engine.apply(TickBatch.from_entities(tick, hour, orders=orders, payments=payments))
+```
 
 ## PII
 
