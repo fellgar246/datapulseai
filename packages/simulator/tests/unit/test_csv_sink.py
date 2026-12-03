@@ -10,7 +10,12 @@ import pytest
 
 from datapulse_simulator.entities import Product, column_names
 from datapulse_simulator.generators import generate_products
-from datapulse_simulator.sinks import products_csv_path, write_products_csv
+from datapulse_simulator.sinks import (
+    clear_products,
+    products_csv_path,
+    write_products_csv,
+    write_products_rows,
+)
 
 START = datetime(2026, 1, 5, tzinfo=UTC)
 DAY = date(2026, 1, 5)
@@ -100,3 +105,37 @@ def test_a_failed_write_leaves_no_partial_file(tmp_path: Path) -> None:
         write_products_csv([broken], tmp_path, DAY)
 
     assert list((tmp_path / "products").iterdir()) == []
+
+
+@pytest.mark.unit
+def test_raw_rows_keep_their_own_columns_and_write_nulls_empty(tmp_path: Path) -> None:
+    rows = [
+        {"product_id": 1, "sku": "ELE-00001", "price_cents": 1999, "is_active": None},
+        {"product_id": 2, "sku": "ELE-00002", "price_cents": None, "is_active": True},
+    ]
+
+    path = write_products_rows(rows, tmp_path, DAY)
+
+    assert path.read_text(encoding="utf-8").splitlines() == [
+        "product_id,sku,price_cents,is_active",
+        "1,ELE-00001,1999,",
+        "2,ELE-00002,,true",
+    ]
+
+
+@pytest.mark.unit
+def test_no_raw_rows_write_the_entity_header(tmp_path: Path) -> None:
+    path = write_products_rows([], tmp_path, DAY)
+
+    assert path.read_text(encoding="utf-8") == ",".join(column_names(Product)) + "\n"
+
+
+@pytest.mark.unit
+def test_clear_products_removes_every_snapshot(tmp_path: Path) -> None:
+    products = generate_products(seed=1, count=2, start=START)
+    write_products_csv(products, tmp_path, DAY)
+    write_products_csv(products, tmp_path, date(2026, 1, 6))
+
+    assert clear_products(tmp_path) == 2
+    assert list((tmp_path / "products").iterdir()) == []
+    assert clear_products(tmp_path / "missing") == 0

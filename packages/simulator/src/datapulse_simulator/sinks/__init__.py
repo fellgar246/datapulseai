@@ -1,6 +1,11 @@
 """Publishers that write generated data where the ShopFlow sources expose it."""
 
-from datapulse_simulator.sinks.csv import products_csv_path, write_products_csv
+from datapulse_simulator.sinks.csv import (
+    clear_products,
+    products_csv_path,
+    write_products_csv,
+    write_products_rows,
+)
 from datapulse_simulator.sinks.payments_api import (
     API_SCHEMA,
     ChaosConfig,
@@ -19,7 +24,9 @@ __all__ = [
     "PaymentStore",
     "PostgresPaymentStore",
     "PostgresSink",
+    "clear_products",
     "create_app",
     "products_csv_path",
     "write_products_csv",
+    "write_products_rows",
 ]

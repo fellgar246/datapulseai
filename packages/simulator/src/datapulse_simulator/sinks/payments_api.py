@@ -122,6 +122,10 @@ class PaymentStore(Protocol):
         """Upsert `payments` by ID and return how many were inserted or changed."""
         ...
 
+    def reset(self) -> None:
+        """Remove every payment."""
+        ...
+
     def page(self, *, since: datetime | None, after: PageKey | None, limit: int) -> list[Payment]:
         """Return up to `limit` payments in `(updated_at, payment_id)` order.
 
@@ -150,6 +154,10 @@ class InMemoryPaymentStore:
                     self._payments[payment.payment_id] = payment
                     written += 1
         return written
+
+    def reset(self) -> None:
+        with self._lock:
+            self._payments.clear()
 
     def page(self, *, since: datetime | None, after: PageKey | None, limit: int) -> list[Payment]:
         with self._lock:
@@ -182,6 +190,10 @@ class PostgresPaymentStore:
 
     def publish(self, payments: Sequence[Payment]) -> int:
         return upsert(self._engine, payments_table, [asdict(p) for p in payments])
+
+    def reset(self) -> None:
+        with self._engine.begin() as connection:
+            connection.execute(payments_table.delete())
 
     def page(self, *, since: datetime | None, after: PageKey | None, limit: int) -> list[Payment]:
         columns = payments_table.c

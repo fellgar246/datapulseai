@@ -19,6 +19,17 @@ The app is built by `datapulse_api.main:create_app`, a factory that reads its co
 
 Failed checks report only the exception type (`"redis": "error: ConnectionError"`); the full error is logged.
 
+## Simulator
+
+| Endpoint | Role | Meaning |
+|---|---|---|
+| `GET /api/v1/simulator/scenarios` | viewer | Clock and scenario catalog with each scenario's state at the next tick |
+| `POST /api/v1/simulator/scenarios/{id}/activate` | engineer | Activate; optional body `{"start_tick": n, "end_tick": n}`, otherwise the file's window |
+| `POST /api/v1/simulator/scenarios/{id}/deactivate` | engineer | Deactivate from `at_tick`, by default the next tick |
+| `POST /api/v1/simulator/tick` | engineer | Simulate `{"ticks": n}` ticks (1 to 168, default 1) and report what each published |
+
+The catalog never includes a scenario's ground truth or pass criteria. The endpoints drive the same simulation as `datapulse sim` (see the [simulator README](../../packages/simulator/README.md#running-the-simulator)). Roles are declared on each route with `require_role()`, but authentication is not enabled yet, so every request is allowed for now.
+
 ## Errors
 
 Every error is returned as `application/problem+json` (RFC 9457) with a stable `code`:

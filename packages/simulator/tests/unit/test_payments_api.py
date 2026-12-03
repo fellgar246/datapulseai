@@ -246,6 +246,15 @@ def test_decode_cursor_rejects_malformed_payloads(payload: object) -> None:
 
 
 @pytest.mark.unit
+def test_in_memory_store_reset_removes_everything(payments: list[Payment]) -> None:
+    store = InMemoryPaymentStore(payments)
+
+    store.reset()
+
+    assert store.page(since=None, after=None, limit=10) == []
+
+
+@pytest.mark.unit
 def test_in_memory_store_counts_only_new_or_changed_payments(payments: list[Payment]) -> None:
     store = InMemoryPaymentStore()
 

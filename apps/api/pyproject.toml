@@ -5,6 +5,7 @@ description = "FastAPI backend for the DataPulse AI console."
 requires-python = ">=3.12,<3.13"
 dependencies = [
     "datapulse-core",
+    "datapulse-simulator",
     "fastapi>=0.165.0",
     "redis>=8.2.0",
     "uvicorn[standard]>=0.54.0",
@@ -16,3 +17,4 @@ build-backend = "uv_build"
 
 [tool.uv.sources]
 datapulse-core = { workspace = true }
+datapulse-simulator = { workspace = true }

@@ -14,11 +14,12 @@ from redis.asyncio import Redis
 
 from datapulse_api.errors import install_error_handlers, internal_error_response
 from datapulse_api.health import HealthCheck, PostgresCheck, RedisCheck
-from datapulse_api.routers import health
+from datapulse_api.routers import health, simulator
 from datapulse_core.db.session import create_db_engine, create_session_factory
 from datapulse_core.ids import new_id
 from datapulse_core.logging import bind_context, configure_logging, get_logger
 from datapulse_core.settings import Settings, get_settings
+from datapulse_simulator.runner import Simulator, SimulatorSettings
 
 __all__ = ["API_PREFIX", "create_app"]
 
@@ -34,6 +35,7 @@ def create_app(
     settings: Settings | None = None,
     *,
     health_checks: Sequence[HealthCheck] | None = None,
+    simulator_instance: Simulator | None = None,
 ) -> FastAPI:
     """Build the API application.
 
@@ -41,6 +43,8 @@ def create_app(
         settings: Configuration to use; loaded from the environment when omitted.
         health_checks: Readiness checks to use instead of the real Postgres and
             Redis checks (mainly for tests).
+        simulator_instance: Simulator behind the `/simulator` endpoints; built from
+            the `DATAPULSE_SIM_*` settings when omitted.
     """
     settings = settings or get_settings()
     configure_logging()
@@ -65,6 +69,7 @@ def create_app(
         app.state.engine = engine
         app.state.session_factory = create_session_factory(engine)
         app.state.redis = redis
+        app.state.simulator = simulator_instance or Simulator(SimulatorSettings())
         app.state.health_checks = (
             list(health_checks)
             if health_checks is not None
@@ -100,6 +105,8 @@ def create_app(
         response.headers[REQUEST_ID_HEADER] = request_id
         return response
 
+    v1 = APIRouter(prefix=API_PREFIX)
+    v1.include_router(simulator.router)
     app.include_router(health.router)
-    app.include_router(APIRouter(prefix=API_PREFIX))
+    app.include_router(v1)
     return app

@@ -118,3 +118,22 @@ def test_duckdb_log_shares_the_file_with_the_clock(tmp_path: Path) -> None:
 
     assert DuckDBFaultLog(path).records() == [RECORD]
     assert SimulationClock.open(DuckDBClockStore(path)).current_tick == 1
+
+
+@pytest.mark.unit
+def test_clear_removes_only_one_seed(log: FaultLog) -> None:
+    log.record(RECORD)
+    log.record(replace(RECORD, seed=7))
+
+    log.clear(seed=42)
+
+    assert [r.seed for r in log.records()] == [7]
+
+
+@pytest.mark.unit
+def test_clearing_a_log_without_a_file_does_nothing(tmp_path: Path) -> None:
+    log = DuckDBFaultLog(tmp_path / "sim.duckdb")
+
+    log.clear(seed=1)
+
+    assert not log.path.exists()

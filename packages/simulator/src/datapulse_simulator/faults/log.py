@@ -68,6 +68,10 @@ class FaultLog(Protocol):
         """Return the records, optionally of one scenario, ordered by tick and scenario."""
         ...
 
+    def clear(self, *, seed: int) -> None:
+        """Remove every record of the run with `seed`."""
+        ...
+
 
 def _order(entry: FaultRecord) -> tuple[int, str, int]:
     return (entry.tick, entry.scenario_id, entry.seed)
@@ -87,6 +91,9 @@ class InMemoryFaultLog:
             r for r in self._records.values() if scenario_id is None or r.scenario_id == scenario_id
         )
         return sorted(selected, key=_order)
+
+    def clear(self, *, seed: int) -> None:
+        self._records = {k: v for k, v in self._records.items() if v.seed != seed}
 
 
 class DuckDBFaultLog:
@@ -168,6 +175,13 @@ class DuckDBFaultLog:
                 details,
             ) in rows
         ]
+
+    def clear(self, *, seed: int) -> None:
+        if not self.path.exists():
+            return
+        with duckdb.connect(str(self.path)) as connection:
+            table = self._ensure_table(connection)
+            connection.execute(f"delete from {table} where seed = ?", [seed])
 
     @staticmethod
     def _ensure_table(connection: duckdb.DuckDBPyConnection) -> str:

@@ -31,6 +31,8 @@ Every generator is a pure function of its arguments: the same `seed` always yiel
 | `datapulse_simulator.entities` | `Customer`, `Product`, `Order` and `Payment` source entities, their literal types, and the helpers `column_names()`, `pii_columns()` and `fingerprint()` |
 | `datapulse_simulator.clock` | `SimulationClock`, `ClockState`, the `ClockStore` protocol and its DuckDB and in-memory implementations |
 | `datapulse_simulator.sinks` | `PostgresSink` (customers and orders in `shopflow_src`), `write_products_csv()` (product snapshots in the landing directory), and the payments API: `create_app()`, `ChaosConfig`, the `PaymentStore` protocol and its Postgres and in-memory implementations |
+| `datapulse_simulator.runner` | `Simulator` (the tick loop behind the CLI and the API), `SimulatorSettings`, `TickGenerator`, and the `Publisher` protocol with `SourcePublisher` and `InMemoryPublisher` |
+| `datapulse_simulator.cli` | The `datapulse sim` command |
 | `datapulse_simulator.faults` | `load_scenario()` and `load_scenarios()` for scenario files, `FaultEngine`, `TickBatch`, the `Mutation` protocol and `DEFAULT_MUTATIONS`, and the fault log (`FaultRecord`, `DuckDBFaultLog`, `InMemoryFaultLog`) |
 | `datapulse_simulator.generators` | `generate_customers()`, `generate_products()`, `generate_orders()`, `generate_payments()`, `OrderProfile` and `expected_orders()` |
 
@@ -60,6 +62,7 @@ pii_columns(Customer)  # ("full_name", "email", "phone")
 ShopFlow exposes its data through three sources, and the simulator writes each one:
 
 - **Postgres:** `customers` and `orders` live in the `shopflow_src` schema. The `datapulse_simulator` role owns that schema; ingestion pipelines can only read it, and no other role can see it. `PostgresSink.create_tables()` creates the tables on first use (it fails with a `ConfigurationError` if the database was not bootstrapped with `init.sql`). `publish_customers()` and `publish_orders()` upsert by primary key and return how many rows were inserted or changed. Republishing a tick is therefore a no-op, and unchanged rows keep their `updated_at`. Both tables index `updated_at` for incremental extraction and declare no foreign keys, so integrity problems upstream reach the pipelines.
+- **Faulty rows:** when a fault reshapes rows, `PostgresSink.publish_rows()` evolves the live table like a careless upstream team would. A column the table lacks is added, with its type inferred from the values, and a column that rows omit or leave empty becomes nullable. A renamed column therefore appears as a new column while the old one turns null for new rows. `write_products_rows()` writes whatever columns the rows carry. The payments API only serves the payment schema.
 - **CSV:** `write_products_csv()` writes a full product snapshot to `<landing_dir>/products/<YYYY-MM-DD>.csv`, replacing that day's file atomically. `DATAPULSE_LANDING_DIR` defaults to `./data/landing`.
 - **REST:** payments are served by a paginated HTTP API, described below.
 
@@ -114,6 +117,32 @@ Latency and failures are off by default. These variables make `GET /payments` sl
 | `DATAPULSE_SIM_API_SEED` | Seed of the random draws, for reproducible runs |
 
 In tests, build the app in-process with `create_app(InMemoryPaymentStore(payments), chaos=ChaosConfig(error_rate=0.2, seed=1))`.
+
+## Running the simulator
+
+The `datapulse sim` command drives one simulation whose state (clock, activations and fault log) lives in `sim.duckdb`, so successive commands continue where the last one stopped:
+
+```bash
+uv run datapulse sim run --scenario late_payments --seed 42 --ticks 48   # start over
+uv run datapulse sim tick --count 6                                      # next 6 ticks
+uv run datapulse sim activate null_customer_fk --start 50 --end 56
+uv run datapulse sim deactivate null_customer_fk                         # from the next tick
+uv run datapulse sim list                                                # scenarios and state
+```
+
+`run` starts over. It resets the clock with the seed, clears the activations, the fault log of that seed and everything published (the source tables are dropped and recreated, which also undoes schema drift), activates the given scenarios with their file windows, and simulates the ticks. `tick` continues the current simulation, or starts one with `DATAPULSE_SIM_SEED` if there is none. `activate` uses the scenario file's window unless `--start`/`--end` are given, and `deactivate` stops the fault from the next tick (or `--at`). Each tick prints what it published and which scenarios it applied. Expected errors print `error: <message>` and exit with status 1.
+
+Each tick generates that hour's orders and payments, plus the customer and product catalogs at tick 0 and at each simulated midnight. The fault engine mutates the batch and the result is published to the three sources; only then does the clock advance. `Simulator` in `datapulse_simulator.runner` does the same from Python, and the API exposes it under `/api/v1/simulator`.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `DATAPULSE_SIM_STATE_PATH` | `./data/sim.duckdb` | Simulator state: clock, activations and fault log |
+| `DATAPULSE_SIM_SCENARIOS_DIR` | `./evals/scenarios` | Scenario catalog |
+| `DATAPULSE_SIM_SEED` | `42` | Seed of a simulation started by `tick` |
+| `DATAPULSE_SIM_START` | `2026-01-05T00:00:00Z` | Start of tick 0 of a new simulation |
+| `DATAPULSE_SIM_CUSTOMERS`, `DATAPULSE_SIM_PRODUCTS` | `2000`, `300` | Catalog sizes |
+
+Publishing needs `DATAPULSE_DB_SIMULATOR_URL` and writes products under `DATAPULSE_LANDING_DIR`.
 
 ## Faults
 
