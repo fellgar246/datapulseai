@@ -140,3 +140,9 @@ source_modules = [
     "datapulse_executor",
 ]
 forbidden_modules = ["datapulse_api", "datapulse_worker"]
+
+[[tool.importlinter.contracts]]
+name = "Ingestion reads the simulated sources like real ones, never through simulator code"
+type = "forbidden"
+source_modules = ["datapulse_ingestion"]
+forbidden_modules = ["datapulse_simulator"]
