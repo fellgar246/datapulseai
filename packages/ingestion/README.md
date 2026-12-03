@@ -2,7 +2,7 @@
 
 Moves data from the ShopFlow sources into the `raw` layer. Every connector implements the `Source` protocol of `datapulse_core.interfaces`: `extract(since, batch_id)` yields `RecordBatch`es, and `contract()` returns the Pydantic model the records must satisfy.
 
-Connectors read the simulated sources the way they would read real ones: through Postgres as the `datapulse_pipeline` role, through files in the landing directory, and through HTTP. They never import simulator code, and an import contract in `pyproject.toml` enforces that.
+Connectors read the simulated sources the way they would read real ones: through Postgres as the `datapulse_pipeline` role, through files in the landing directory, and through the payments API over HTTP. They never import simulator code, and an import contract in `pyproject.toml` enforces that.
 
 ## Batches
 
@@ -28,8 +28,25 @@ for batch in orders.extract(since=watermark, batch_id="run-7"):
 
 A run that fails in the middle of a file leaves it unmarked, so the next run reads the whole file again (at-least-once delivery). Values stay as text, with empty fields as `None`; converting them is the data contract's job. Each file is a full export, so `since` is ignored.
 
+## REST APIs
+
+`RestSource` pages through an endpoint with cursor pagination, such as the ShopFlow payments API (`GET /payments?since&cursor&limit`, answering `{"data": [...], "next_cursor": ...}`). It sends `since` and `limit` first, then the `next_cursor` of each page until a page has none, and yields one batch per non-empty page.
+
+Transient failures are retried: 5xx responses and transport errors (refused connections, timeouts) wait 0.5 s, 1 s and 2 s by default, at most 3 retries, and then raise `DependencyUnavailableError`. A numeric `Retry-After` header replaces the computed wait, and every wait is capped at `max_backoff`. A 4xx response, a body that is not a page, or a cursor that repeats raises `SourceResponseError` at once, since retrying would not help. Records stay as the API returns them; decimals and timestamps are strings until the data contract converts them.
+
+```python
+from datapulse_ingestion.sources import RestSource
+
+payments = RestSource("http://localhost:8100", "/payments", contract=PaymentContract)
+for batch in payments.extract(since=watermark, batch_id="run-7"):
+    load(batch)
+```
+
+Pass an `httpx.Client` instead of a URL to control timeouts, headers or transports; the source leaves a client passed in open.
+
 ## Public API
 
 | Module | What it provides |
 |---|---|
-| `datapulse_ingestion.sources` | `PostgresSource`, `CsvSource`, the `ProcessedMarkers` protocol and `FileMarkerStore` |
+| `datapulse_ingestion.sources` | `PostgresSource`, `CsvSource`, `RestSource`, the `ProcessedMarkers` protocol and `FileMarkerStore` |
+| `datapulse_ingestion.errors` | `SourceResponseError`, raised when a source answers with something unusable |
