@@ -33,7 +33,15 @@ from sqlalchemy.dialects.postgresql import insert
 from datapulse_core.errors import ConfigurationError
 from datapulse_simulator.entities import Customer, Order
 
-__all__ = ["BATCH_SIZE", "SOURCE_SCHEMA", "PostgresSink", "customers_table", "orders_table"]
+__all__ = [
+    "BATCH_SIZE",
+    "SOURCE_SCHEMA",
+    "PostgresSink",
+    "create_schema_tables",
+    "customers_table",
+    "orders_table",
+    "upsert",
+]
 
 SOURCE_SCHEMA = "shopflow_src"
 BATCH_SIZE = 1_000
@@ -90,45 +98,60 @@ class PostgresSink:
             ConfigurationError: If the `shopflow_src` schema does not exist, which
                 means the database was not bootstrapped with `init.sql`.
         """
-        with self._engine.begin() as connection:
-            exists = connection.dialect.has_schema(connection, SOURCE_SCHEMA)
-            if not exists:
-                raise ConfigurationError(
-                    f"schema {SOURCE_SCHEMA!r} does not exist; bootstrap the database with "
-                    "infra/docker/postgres/init.sql",
-                    context={"schema": SOURCE_SCHEMA},
-                )
-            metadata.create_all(connection, checkfirst=True)
+        create_schema_tables(self._engine, metadata)
 
     def publish_customers(self, customers: Sequence[Customer]) -> int:
         """Upsert `customers` and return how many rows were inserted or changed."""
-        return self._upsert(customers_table, [asdict(c) for c in customers])
+        return upsert(self._engine, customers_table, [asdict(c) for c in customers])
 
     def publish_orders(self, orders: Sequence[Order]) -> int:
         """Upsert `orders` and return how many rows were inserted or changed."""
-        return self._upsert(orders_table, [asdict(o) for o in orders])
+        return upsert(self._engine, orders_table, [asdict(o) for o in orders])
 
-    def _upsert(self, table: Table, rows: Sequence[Mapping[str, Any]]) -> int:
-        if not rows:
-            return 0
-        key = [c.name for c in table.primary_key.columns]
-        values = [c for c in table.columns if c.name not in key]
-        written = 0
-        with self._engine.begin() as connection:
-            for batch in _batches(rows, BATCH_SIZE):
-                statement = insert(table).values(list(batch))
-                statement = statement.on_conflict_do_update(
-                    index_elements=key,
-                    set_={c.name: statement.excluded[c.name] for c in values},
-                    where=tuple_(*values).is_distinct_from(
-                        tuple_(*(statement.excluded[c.name] for c in values))
-                    ),
-                )
-                # RETURNING lists exactly the inserted and changed rows; rowcount is
-                # not reliable for multi-row upserts across drivers.
-                result = connection.execute(statement.returning(*table.primary_key.columns))
-                written += len(result.all())
-        return written
+
+def create_schema_tables(engine: Engine, schema_metadata: MetaData) -> None:
+    """Create the tables of `schema_metadata` in its schema if they do not exist yet.
+
+    Raises:
+        ConfigurationError: If the schema does not exist, which means the database
+            was not bootstrapped with `init.sql`.
+    """
+    schema = schema_metadata.schema
+    with engine.begin() as connection:
+        if schema is not None and not connection.dialect.has_schema(connection, schema):
+            raise ConfigurationError(
+                f"schema {schema!r} does not exist; bootstrap the database with "
+                "infra/docker/postgres/init.sql",
+                context={"schema": schema},
+            )
+        schema_metadata.create_all(connection, checkfirst=True)
+
+
+def upsert(engine: Engine, table: Table, rows: Sequence[Mapping[str, Any]]) -> int:
+    """Upsert `rows` into `table` by primary key; return how many were inserted or changed.
+
+    Rows whose values are all unchanged are not rewritten.
+    """
+    if not rows:
+        return 0
+    key = [c.name for c in table.primary_key.columns]
+    values = [c for c in table.columns if c.name not in key]
+    written = 0
+    with engine.begin() as connection:
+        for batch in _batches(rows, BATCH_SIZE):
+            statement = insert(table).values(list(batch))
+            statement = statement.on_conflict_do_update(
+                index_elements=key,
+                set_={c.name: statement.excluded[c.name] for c in values},
+                where=tuple_(*values).is_distinct_from(
+                    tuple_(*(statement.excluded[c.name] for c in values))
+                ),
+            )
+            # RETURNING lists exactly the inserted and changed rows; rowcount is
+            # not reliable for multi-row upserts across drivers.
+            result = connection.execute(statement.returning(*table.primary_key.columns))
+            written += len(result.all())
+    return written
 
 
 def _batches(rows: Sequence[Mapping[str, Any]], size: int) -> Iterator[Sequence[Mapping[str, Any]]]:

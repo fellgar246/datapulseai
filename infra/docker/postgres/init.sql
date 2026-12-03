@@ -77,3 +77,7 @@ CREATE SCHEMA shopflow_src AUTHORIZATION datapulse_simulator;
 GRANT USAGE ON SCHEMA shopflow_src TO datapulse_pipeline;
 ALTER DEFAULT PRIVILEGES FOR ROLE datapulse_simulator IN SCHEMA shopflow_src
   GRANT SELECT ON TABLES TO datapulse_pipeline;
+
+-- Backing store of the simulated ShopFlow payments API. Only the simulator can see
+-- it: pipelines must read payments through the REST API, like a third-party source.
+CREATE SCHEMA shopflow_api AUTHORIZATION datapulse_simulator;

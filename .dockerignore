@@ -1,0 +1,12 @@
+# Allowlist: the build context holds only what the Python image needs, so local
+# state, secrets and untracked files never reach an image.
+*
+!pyproject.toml
+!uv.lock
+!README.md
+!LICENSE
+!packages/
+!apps/
+**/__pycache__
+**/.pytest_cache
+**/tests

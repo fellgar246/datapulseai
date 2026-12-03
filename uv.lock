@@ -316,6 +316,8 @@ dependencies = [
     { name = "datapulse-core" },
     { name = "duckdb" },
     { name = "faker" },
+    { name = "fastapi" },
+    { name = "uvicorn", extra = ["standard"] },
 ]
 
 [package.metadata]
@@ -323,6 +325,8 @@ requires-dist = [
     { name = "datapulse-core", editable = "packages/core" },
     { name = "duckdb", specifier = ">=2.0.1" },
     { name = "faker", specifier = ">=40.63.0" },
+    { name = "fastapi", specifier = ">=0.165.0" },
+    { name = "uvicorn", extras = ["standard"], specifier = ">=0.54.0" },
 ]
 
 [[package]]

@@ -145,7 +145,7 @@ make hooks
 
 ### Local services
 
-Postgres 16 with pgvector (metadata store) and Redis (task queue) run with Docker Compose. Copy the example configuration and start the `core` profile:
+Postgres 16 with pgvector (metadata store), Redis (task queue) and the simulated ShopFlow payments API run with Docker Compose. Copy the example configuration and start the `core` profile (the first start builds the Python image):
 
 ```bash
 cp .env.example .env
@@ -160,7 +160,7 @@ On the first start, `infra/docker/postgres/init.sql` enables pgvector and create
 | `datapulse_agent` | AI agents (read-only sessions with a statement timeout) |
 | `datapulse_executor` | Executor that applies approved remediation plans |
 | `datapulse_pipeline` | Ingestion and transformation pipelines (read-only on the ShopFlow source) |
-| `datapulse_simulator` | Pipeline simulator; owns the `shopflow_src` schema that plays the ShopFlow source database |
+| `datapulse_simulator` | Pipeline simulator; owns the `shopflow_src` schema that plays the ShopFlow source database and the `shopflow_api` schema behind the payments API |
 
 `init.sql` only runs when the data volume is empty. After pulling a change to it, recreate the local database with `docker compose --profile core down -v` and start the stack again.
 
@@ -180,7 +180,9 @@ make api
 
 The API runs on http://127.0.0.1:8000 with interactive docs at `/docs`; `GET /readyz` reports whether Postgres and Redis are reachable. See the [API README](apps/api/README.md) for errors, request IDs and pagination.
 
-Both services listen on `127.0.0.1` only. If port 5432 or 6379 is already in use, set `DATAPULSE_POSTGRES_PORT` or `DATAPULSE_REDIS_PORT` in `.env` and update the connection URLs to match. Roles and passwords are created only when the data volume is empty; after changing them, reset the volume with `docker compose --profile core down -v`.
+The simulated payments API (`sim-payments-api`) listens on http://127.0.0.1:8100; see the [simulator README](packages/simulator/README.md#publishing) for its endpoint and how to make it slow or flaky.
+
+All services listen on `127.0.0.1` only. If port 5432, 6379 or 8100 is already in use, set `DATAPULSE_POSTGRES_PORT`, `DATAPULSE_REDIS_PORT` or `DATAPULSE_SIM_API_PORT` in `.env` and update the connection URLs to match. Roles and passwords are created only when the data volume is empty; after changing them, reset the volume with `docker compose --profile core down -v`.
 
 ## Development
 

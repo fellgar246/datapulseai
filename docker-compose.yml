@@ -1,6 +1,6 @@
 # Local stack for DataPulse AI.
 #
-#   docker compose --profile core up -d   # metadata store and task queue
+#   docker compose --profile core up -d   # metadata store, task queue and sources
 #
 # Every service belongs to the `core` profile and is also part of `full`,
 # which later adds observability and the console. Values come from `.env`
@@ -48,6 +48,42 @@ services:
       interval: 5s
       timeout: 3s
       retries: 10
+    restart: unless-stopped
+
+  # Simulated ShopFlow payments API (a paginated REST source). Latency and 5xx
+  # failures are off by default; set the DATAPULSE_SIM_API_* variables to add them.
+  sim-payments-api:
+    build:
+      context: .
+      dockerfile: infra/docker/python/Dockerfile
+      args:
+        PACKAGE: datapulse-simulator
+    image: datapulse-simulator:local
+    profiles: [core, full]
+    command:
+      - uvicorn
+      - datapulse_simulator.sinks.payments_api:create_app_from_env
+      - --factory
+      - --host=0.0.0.0
+      - --port=8000
+    environment:
+      DATAPULSE_DB_SIMULATOR_URL: postgresql+psycopg://datapulse_simulator:${DATAPULSE_DB_SIMULATOR_PASSWORD:?set DATAPULSE_DB_SIMULATOR_PASSWORD in .env}@postgres:5432/datapulse
+      DATAPULSE_SIM_API_LATENCY_MS: ${DATAPULSE_SIM_API_LATENCY_MS:-0}
+      DATAPULSE_SIM_API_JITTER_MS: ${DATAPULSE_SIM_API_JITTER_MS:-0}
+      DATAPULSE_SIM_API_ERROR_RATE: ${DATAPULSE_SIM_API_ERROR_RATE:-0}
+      DATAPULSE_SIM_API_ERROR_STATUS: ${DATAPULSE_SIM_API_ERROR_STATUS:-503}
+      DATAPULSE_SIM_API_SEED: ${DATAPULSE_SIM_API_SEED:-}
+    ports:
+      - "127.0.0.1:${DATAPULSE_SIM_API_PORT:-8100}:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=2)"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 10s
     restart: unless-stopped
 
 volumes:
