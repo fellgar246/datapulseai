@@ -8,7 +8,7 @@ from dagster import AssetExecutionContext, MaterializeResult, ResourceParam, ass
 from sqlalchemy import Engine
 
 from datapulse_core.interfaces import Source
-from datapulse_dagster_shopflow.hooks import Materialization, PipelineMetadata
+from datapulse_dagster_shopflow.hooks import PROFILE_AS_OF_TAG, Materialization, PipelineMetadata
 from datapulse_dagster_shopflow.resources import WarehouseConnection
 from datapulse_ingestion.contracts import (
     CustomerContract,
@@ -32,6 +32,7 @@ def _load(
     run_id = context.run.run_id
     tick = context.run.tags.get("tick")
     tick_number = int(tick) if tick is not None else None
+    profile_as_of = context.run.tags.get(PROFILE_AS_OF_TAG)
     report = ContractReport(source.contract(), pipeline_metadata.contract_policy(dataset), run_id)
     table = context.asset_key.path[-1]
     try:
@@ -56,6 +57,7 @@ def _load(
             "succeeded",
             result.rows_written,
             digest,
+            datetime.fromisoformat(profile_as_of) if profile_as_of is not None else None,
         ),
         report,
     )

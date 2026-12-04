@@ -1,27 +1,32 @@
 """Register datasets and persist materialization outcomes before publishing them."""
 
 import asyncio
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
+from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from datetime import datetime
-from typing import cast
+from typing import Any, cast
 from uuid import UUID
 
 from dagster import InitResourceContext, ResourceDefinition, resource
-from sqlalchemy import Engine, select
+from sqlalchemy import Engine, func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from datapulse_core.db.session import create_session_factory, session_scope
 from datapulse_core.db.tables import CheckResult, Dataset, PipelineRun, QualityRule
-from datapulse_core.errors import ConfigurationError, DependencyUnavailableError
+from datapulse_core.errors import ConfigurationError, DependencyUnavailableError, NotFoundError
 from datapulse_core.events import CompletionStatus, publish_pipeline_run_completed
-from datapulse_core.interfaces import TableRef, TaskQueue
+from datapulse_core.interfaces import TableRef, TaskQueue, Warehouse
 from datapulse_core.logging import get_logger
+from datapulse_core.schema import schema_hash
 from datapulse_ingestion.contracts import ContractPolicy
 from datapulse_ingestion.contracts.validation import ContractReport
+from datapulse_profiling.profiler import TableProfile, profile_table
+from datapulse_profiling.repository import ProfileRepository
 
 _logger = get_logger(__name__)
+PROFILE_AS_OF_TAG = "profile_as_of"
 
 
 @dataclass(frozen=True, slots=True)
@@ -34,14 +39,21 @@ class Materialization:
     status: CompletionStatus
     row_count: int | None = None
     schema_hash: str | None = None
+    profile_as_of: datetime | None = None
 
 
 class PipelineMetadata:
     """The catalog, materialization ledger and pending completion events for ShopFlow."""
 
-    def __init__(self, engine: Engine, queue: TaskQueue) -> None:
+    def __init__(
+        self,
+        engine: Engine,
+        queue: TaskQueue,
+        warehouse: Callable[[], AbstractContextManager[Warehouse]],
+    ) -> None:
         self._sessions = create_session_factory(engine)
         self._queue = queue
+        self._warehouse = warehouse
         self._queue_available = True
 
     def register_datasets(self, datasets: Mapping[str, str | None]) -> None:
@@ -95,16 +107,58 @@ class PipelineMetadata:
                 external_run_id=outcome.external_run_id,
                 **metrics,
             )
-            run_id = session.scalars(
+            updates: dict[str, Any] = dict(metrics)
+            if outcome.status == "succeeded":
+                updates["row_count"] = func.coalesce(
+                    statement.excluded.row_count, PipelineRun.row_count
+                )
+                updates["schema_hash"] = func.coalesce(
+                    statement.excluded.schema_hash, PipelineRun.schema_hash
+                )
+            run = session.scalars(
                 statement.on_conflict_do_update(
                     index_elements=[PipelineRun.external_run_id, PipelineRun.asset_key],
-                    set_=metrics,
-                ).returning(PipelineRun.id)
+                    set_=updates,
+                ).returning(PipelineRun)
             ).one()
             if contract is not None and contract.invalid_rows:
-                _record_contract_failure(session, dataset_id, run_id, outcome.dataset, contract)
+                _record_contract_failure(session, dataset_id, run.id, outcome.dataset, contract)
+            if outcome.status == "succeeded":
+                self._profile_completed(session, run, outcome)
         self.publish_pending()
-        return run_id
+        return run.id
+
+    def _profile_completed(
+        self, session: Session, run: PipelineRun, outcome: Materialization
+    ) -> None:
+        # The run upsert locks this ID until both the outcome and its profile commit.
+        repository = ProfileRepository(session)
+        if repository.has_profile(run.id):
+            return
+
+        table = TableRef.parse(outcome.dataset)
+        with self._warehouse() as warehouse:
+            try:
+                columns = warehouse.get_schema(table)
+            except NotFoundError:
+                # An incremental raw load can succeed without creating a table on its first tick.
+                if (
+                    table.schema != "raw"
+                    or outcome.row_count != 0
+                    or outcome.schema_hash is not None
+                ):
+                    raise
+                profile = TableProfile(0, None)
+            else:
+                profile = profile_table(
+                    warehouse, table, columns, as_of=outcome.profile_as_of or outcome.finished_at
+                )
+                if outcome.row_count is None:
+                    run.row_count = profile.row_count
+                    run.schema_hash = schema_hash(
+                        (column.name, column.data_type) for column in columns
+                    )
+        repository.add(run, profile)
 
     def publish_pending(self) -> None:
         """Retry committed events on startup. A failed send leaves the row pending."""
@@ -184,9 +238,11 @@ def _record_contract_failure(
 
 
 def pipeline_metadata_resource(datasets: Mapping[str, str | None]) -> ResourceDefinition:
-    @resource(required_resource_keys={"pipeline_db", "task_queue"})
+    @resource(required_resource_keys={"pipeline_db", "task_queue", "warehouse"})
     def pipeline_metadata(context: InitResourceContext) -> PipelineMetadata:
-        metadata = PipelineMetadata(context.resources.pipeline_db, context.resources.task_queue)
+        metadata = PipelineMetadata(
+            context.resources.pipeline_db, context.resources.task_queue, context.resources.warehouse
+        )
         metadata.register_datasets(datasets)
         return metadata
 

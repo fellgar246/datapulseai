@@ -489,6 +489,7 @@ dependencies = [
     { name = "dagster-webserver" },
     { name = "datapulse-core" },
     { name = "datapulse-ingestion" },
+    { name = "datapulse-profiling" },
     { name = "datapulse-simulator" },
     { name = "dbt-core" },
     { name = "dbt-duckdb" },
@@ -505,6 +506,7 @@ requires-dist = [
     { name = "dagster-webserver", specifier = ">=1.13,<2" },
     { name = "datapulse-core", editable = "packages/core" },
     { name = "datapulse-ingestion", editable = "packages/ingestion" },
+    { name = "datapulse-profiling", editable = "packages/profiling" },
     { name = "datapulse-simulator", editable = "packages/simulator" },
     { name = "dbt-core", specifier = ">=1.10.6,<2" },
     { name = "dbt-duckdb", specifier = ">=1.10,<2" },
@@ -547,6 +549,16 @@ source = { editable = "packages/lineage" }
 name = "datapulse-profiling"
 version = "0.1.0"
 source = { editable = "packages/profiling" }
+dependencies = [
+    { name = "datapulse-core" },
+    { name = "sqlalchemy" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "datapulse-core", editable = "packages/core" },
+    { name = "sqlalchemy", specifier = ">=2.1.9" },
+]
 
 [[package]]
 name = "datapulse-quality"

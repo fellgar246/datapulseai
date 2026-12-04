@@ -1,7 +1,7 @@
 """Run the full ShopFlow job against the sources published by the simulator."""
 
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -9,11 +9,13 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from datapulse_core.db.tables import CheckResult, Dataset, PipelineRun, QualityRule
+from datapulse_core.db.tables import CheckResult, Dataset, PipelineRun, Profile, QualityRule
 from datapulse_core.testing import InlineTaskQueue
 from datapulse_core.testing.postgres import Database
 from datapulse_core.warehouse.duckdb import DuckDBWarehouse
 from datapulse_dagster_shopflow.definitions import defs
+from datapulse_dagster_shopflow.hooks import PROFILE_AS_OF_TAG
+from datapulse_profiling.repository import ProfileRepository
 from datapulse_simulator.runner import Simulator, SimulatorSettings, SourcePublisher
 from datapulse_simulator.sinks import PostgresPaymentStore, PostgresSink, create_app
 
@@ -64,7 +66,13 @@ def test_simulator_raw_and_dbt_build(
                 "landing_dir": settings.landing_dir,
                 "task_queue": queue,
             }
-            result = job.execute_in_process(resources=resources, tags={"tick": "2"})
+            result = job.execute_in_process(
+                resources=resources,
+                tags={
+                    "tick": "2",
+                    PROFILE_AS_OF_TAG: (settings.start + timedelta(hours=3)).isoformat(),
+                },
+            )
             assert result.success
             keys = [
                 event.step_materialization_data.materialization.asset_key.path[0]
@@ -105,7 +113,13 @@ def test_simulator_raw_and_dbt_build(
                     """,
                     {"order_id": captured.order_id},
                 )
-            drifted_run = job.execute_in_process(resources=resources, tags={"tick": "3"})
+            drifted_run = job.execute_in_process(
+                resources=resources,
+                tags={
+                    "tick": "3",
+                    PROFILE_AS_OF_TAG: (settings.start + timedelta(hours=4)).isoformat(),
+                },
+            )
             assert drifted_run.success
             simulator.deactivate("revenue_join_fanout")
 
@@ -150,6 +164,25 @@ def test_simulator_raw_and_dbt_build(
                 and run.schema_hash
                 for run, _ in first_runs
             )
+            profiled_runs = session.scalars(
+                select(Profile.pipeline_run_id)
+                .join(PipelineRun)
+                .where(
+                    PipelineRun.external_run_id == result.run_id,
+                    Profile.column_name.is_(None),
+                    Profile.metric == "row_count",
+                )
+            ).all()
+            assert set(profiled_runs) == {run.id for run, _ in first_runs}
+            profiles = ProfileRepository(session)
+            amount_nulls = profiles.series("staging.stg_orders", "amount", "null_pct", (None, None))
+            assert [point.tick for point in amount_nulls] == [2, 3]
+            assert amount_nulls[0].value == 0
+            assert amount_nulls[1].value is not None
+            assert amount_nulls[1].value > 0
+            freshness = profiles.series("raw.orders", None, "freshness_lag_seconds", (None, None))
+            assert len(freshness) == 2
+            assert all(point.value is not None and 0 <= point.value < 3600 for point in freshness)
             check, rule = session.execute(
                 select(CheckResult, QualityRule)
                 .join(QualityRule)

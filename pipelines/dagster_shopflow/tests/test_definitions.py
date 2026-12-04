@@ -1,4 +1,4 @@
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from shutil import copyfile
 from unittest.mock import Mock
@@ -7,7 +7,7 @@ import pytest
 from dagster import AssetKey, DagsterInstance, Definitions, build_sensor_context
 
 from datapulse_dagster_shopflow.definitions import defs
-from datapulse_dagster_shopflow.hooks import PipelineMetadata
+from datapulse_dagster_shopflow.hooks import PROFILE_AS_OF_TAG, PipelineMetadata
 from datapulse_dagster_shopflow.schedules import simulator_tick_sensor
 from datapulse_simulator.clock import ClockState, DuckDBClockStore, InMemoryClockStore
 
@@ -64,6 +64,9 @@ def test_sensor_queues_every_completed_tick_and_persists_a_cursor(tmp_path: Path
         initial = simulator_tick_sensor.evaluate_tick(context)
     assert initial.run_requests is not None
     assert [(run.run_key, run.tags["tick"]) for run in initial.run_requests] == [("0", "0")]
+    assert (
+        initial.run_requests[0].tags[PROFILE_AS_OF_TAG] == (START + timedelta(hours=1)).isoformat()
+    )
     assert initial.cursor == "0"
 
     with build_sensor_context(resources=resources, cursor=initial.cursor) as context:
