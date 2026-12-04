@@ -136,7 +136,7 @@ class CsvSource:
 
     def pending_files(self) -> list[Path]:
         """Return the files the next extraction would read, in reading order."""
-        return [path for path, _, _ in self._unprocessed()]
+        return [path for path, _, _ in self._files(unprocessed_only=True)]
 
     def extract(self, since: datetime | None, batch_id: str) -> Iterator[RecordBatch]:
         """Yield the rows of every unprocessed file; `since` is ignored.
@@ -145,7 +145,14 @@ class CsvSource:
         missing directory means no files have arrived yet.
         """
         del since  # each file is a full export; the markers track what is new
-        for path, content, digest in self._unprocessed():
+        yield from self._extract(batch_id, unprocessed_only=True)
+
+    def extract_all(self, batch_id: str) -> Iterator[RecordBatch]:
+        """Replay all landing files without reading or writing processed markers."""
+        yield from self._extract(batch_id, unprocessed_only=False)
+
+    def _extract(self, batch_id: str, *, unprocessed_only: bool) -> Iterator[RecordBatch]:
+        for path, content, digest in self._files(unprocessed_only=unprocessed_only):
             rows = _parse(content)
             for part, start in enumerate(range(0, len(rows), self.batch_size)):
                 yield RecordBatch(
@@ -154,10 +161,10 @@ class CsvSource:
                     records=rows[start : start + self.batch_size],
                     extracted_at=self._now(),
                 )
-            self.markers.mark_processed(path.name, digest, batch_id)
+            if unprocessed_only:
+                self.markers.mark_processed(path.name, digest, batch_id)
 
-    def _unprocessed(self) -> Iterator[tuple[Path, bytes, str]]:
-        """Yield each unprocessed CSV file with its content and the content's hash."""
+    def _files(self, *, unprocessed_only: bool) -> Iterator[tuple[Path, bytes, str]]:
         if not self.directory.is_dir():
             return
         files = sorted(
@@ -166,7 +173,7 @@ class CsvSource:
         for path in files:
             content = path.read_bytes()
             digest = hashlib.sha256(content).hexdigest()
-            if not self.markers.is_processed(path.name, digest):
+            if not unprocessed_only or not self.markers.is_processed(path.name, digest):
                 yield path, content, digest
 
 

@@ -8,8 +8,7 @@ never skipped or repeated across batches, however many there are.
 
 Each batch is a short query of its own, so no transaction stays open while the
 caller loads a batch. A row updated during the extraction gets a later cursor and
-is picked up again further on (or by the next extraction), which is harmless
-because raw loads keep the latest version. As with any watermark, a row written
+is picked up again further on (or by the next extraction). As with any watermark, a row written
 with a cursor older than the watermark (a late commit, a clock behind the
 database's) is not seen; rows whose cursor is null are never extracted.
 
@@ -19,7 +18,7 @@ data contract decides what to make of it.
 """
 
 from collections.abc import Iterator, Sequence
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any
 
 from pydantic import BaseModel
@@ -94,11 +93,43 @@ class PostgresSource:
         """
         if since is not None and since.utcoffset() is None:
             raise ValueError("since must be timezone-aware")
-        order = (self.cursor_column, *self._resolve_keys())
+        order = (self.cursor_column, *self._resolve_keys(self.cursor_column))
+        conditions = [f"{self.cursor_column} is not null"]
+        params: dict[str, Any] = {}
+        if since is not None:
+            conditions.append(f"{self.cursor_column} > :since")
+            params["since"] = since
+        yield from self._extract(order, batch_id, conditions, params)
+
+    def extract_partition(
+        self, day: date, batch_id: str, *, country: str | None = None
+    ) -> Iterator[RecordBatch]:
+        """Yield a UTC creation-date partition, optionally filtered by country in SQL."""
+        conditions = [
+            "case when pg_typeof(created_at) = 'timestamptz'::regtype "
+            "then cast(created_at at time zone 'UTC' as date) "
+            "else cast(created_at as date) end = :day"
+        ]
+        params: dict[str, Any] = {"day": day}
+        required = ["created_at"]
+        if country is not None:
+            conditions.append("country = :country")
+            params["country"] = country
+            required.append("country")
+        order = self._resolve_keys(*required)
+        yield from self._extract(order, batch_id, conditions, params)
+
+    def _extract(
+        self,
+        order: tuple[str, ...],
+        batch_id: str,
+        conditions: list[str],
+        params: dict[str, Any],
+    ) -> Iterator[RecordBatch]:
         after: tuple[Any, ...] | None = None
         sequence = 0
         while True:
-            rows = self._fetch(order, since, after)
+            rows = self._fetch(order, conditions, params, after)
             if not rows:
                 return
             yield RecordBatch(
@@ -112,7 +143,7 @@ class PostgresSource:
             after = tuple(rows[-1][column] for column in order)
             sequence += 1
 
-    def _resolve_keys(self) -> tuple[str, ...]:
+    def _resolve_keys(self, *required: str) -> tuple[str, ...]:
         inspector = inspect(self._engine)
         try:
             columns = {c["name"] for c in inspector.get_columns(self.table.name, self.table.schema)}
@@ -127,7 +158,7 @@ class PostgresSource:
                 f"source table {self.table} has no primary key; pass key_columns",
                 context={"table": str(self.table)},
             )
-        missing = [c for c in (self.cursor_column, *keys) if c not in columns]
+        missing = [c for c in (*required, *keys) if c not in columns]
         if missing:
             raise ConfigurationError(
                 f"source table {self.table} has no column(s) {', '.join(missing)}",
@@ -136,13 +167,14 @@ class PostgresSource:
         return keys
 
     def _fetch(
-        self, order: tuple[str, ...], since: datetime | None, after: tuple[Any, ...] | None
+        self,
+        order: tuple[str, ...],
+        conditions: list[str],
+        params: dict[str, Any],
+        after: tuple[Any, ...] | None,
     ) -> list[dict[str, Any]]:
-        conditions = [f"{self.cursor_column} is not null"]
-        params: dict[str, Any] = {"limit": self.batch_size}
-        if since is not None:
-            conditions.append(f"{self.cursor_column} > :since")
-            params["since"] = since
+        conditions = conditions.copy()
+        params = {**params, "limit": self.batch_size}
         if after is not None:
             placeholders = [f":after_{i}" for i in range(len(order))]
             conditions.append(f"({', '.join(order)}) > ({', '.join(placeholders)})")

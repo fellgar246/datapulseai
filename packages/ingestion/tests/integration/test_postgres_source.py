@@ -11,7 +11,10 @@ from sqlalchemy import Engine, text
 
 from datapulse_core.errors import ConfigurationError
 from datapulse_core.testing.postgres import Database
+from datapulse_core.warehouse.duckdb import DuckDBWarehouse
+from datapulse_ingestion.backfill import Backfiller
 from datapulse_ingestion.sources import PostgresSource
+from datapulse_ingestion.writer import RawWriter
 from datapulse_simulator.runner import Simulator, SimulatorSettings
 from datapulse_simulator.sinks import PostgresPaymentStore, PostgresSink
 
@@ -117,6 +120,51 @@ def test_columns_added_upstream_are_extracted(owner: Engine, pipeline: Engine) -
     assert batch.records[0]["amount_cents"] == 5
 
 
+def test_postgres_backfill_replaces_only_the_requested_date_and_country(
+    owner: Engine, pipeline: Engine
+) -> None:
+    _probe(owner, [(1, START), (2, START), (3, START)])
+    with pipeline.begin() as connection:
+        connection.execute(text("set time zone 'America/Mexico_City'"))
+    with owner.begin() as connection:
+        connection.execute(
+            text(f"alter table {PROBE} add column created_at timestamptz, add column country text")
+        )
+        connection.execute(
+            text(
+                f"update {PROBE} set country = case when id = 2 then 'US' else 'MX' end, "
+                "created_at = case when id = 3 then :later else :start end"
+            ),
+            {"start": START, "later": START + timedelta(days=1)},
+        )
+    source = PostgresSource(pipeline, PROBE, contract=Record, batch_size=1)
+    with DuckDBWarehouse() as warehouse:
+        writer = RawWriter(warehouse)
+        for batch in source.extract(None, "original"):
+            writer.write("orders", batch)
+        with owner.begin() as connection:
+            connection.execute(text(f"update {PROBE} set note = 'new', updated_at = null"))
+            connection.execute(
+                text(
+                    f"insert into {PROBE} (id, note, created_at, country) "
+                    "values (4, 'new', :start, 'MX')"
+                ),
+                {"start": START},
+            )
+        # Query the connector directly to verify it applies both filters before yielding batches.
+        batches = source.extract_partition(START.date(), "probe", country="MX")
+        assert [row["id"] for batch in batches for row in batch.records] == [1, 4]
+
+        backfiller = Backfiller(writer, {"orders": source})
+        assert backfiller.backfill("orders", START.date(), country="MX") == 2
+        assert warehouse.query("select id, note from raw.orders order by id").rows == (
+            (1, "new"),
+            (2, "n"),
+            (3, "n"),
+            (4, "new"),
+        )
+
+
 @pytest.mark.integration
 def test_a_table_without_a_primary_key_needs_key_columns(owner: Engine, pipeline: Engine) -> None:
     _probe(owner, [(2, START), (1, START)], key=False)
@@ -172,11 +220,17 @@ def test_incremental_extraction_follows_the_simulated_orders(
 ) -> None:
     orders = PostgresSource(pipeline, "shopflow_src.orders", contract=Record, batch_size=50)
 
-    first_run = simulator.run(seed=4, ticks=6)
-    first = [r for b in orders.extract(None, "run-1") for r in b.records]
-    watermark = max(r["updated_at"] for r in first)
-    later_ticks = simulator.tick(3)
-    second = [r for b in orders.extract(watermark, "run-2") for r in b.records]
+    with DuckDBWarehouse() as warehouse:
+        writer = RawWriter(warehouse)
+        first_run = simulator.run(seed=4, ticks=6)
+        first = []
+        for batch in orders.extract(writer.watermark("orders", orders.name), "run-1"):
+            writer.write("orders", batch)
+            first.extend(batch.records)
+        watermark = writer.watermark("orders", orders.name)
+        assert watermark is not None
+        later_ticks = simulator.tick(3)
+        second = [r for b in orders.extract(watermark, "run-2") for r in b.records]
 
     assert len(first) == sum(r.published["orders"] for r in first_run)
     assert len(second) == sum(r.published["orders"] for r in later_ticks)

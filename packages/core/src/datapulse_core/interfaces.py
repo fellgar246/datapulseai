@@ -9,6 +9,7 @@ The module also defines the value types that cross these boundaries.
 
 import re
 from collections.abc import Iterator, Mapping, Sequence
+from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Literal, Protocol, runtime_checkable
@@ -34,6 +35,7 @@ __all__ = [
     "TaskQueue",
     "ToolCall",
     "ToolSpec",
+    "TransactionalWarehouse",
     "Warehouse",
     "validate_identifier",
 ]
@@ -157,6 +159,14 @@ class Warehouse(Protocol):
         self, table: TableRef, partition: PartitionSpec, target_schema: str
     ) -> TableRef:
         """Copy the rows of `partition` into `target_schema` and return the copy."""
+        ...
+
+
+class TransactionalWarehouse(Warehouse, Protocol):
+    """A warehouse that can group operations on one transaction."""
+
+    def transaction(self) -> AbstractContextManager[Warehouse]:
+        """Commit operations on the yielded session together or roll them back."""
         ...
 
 

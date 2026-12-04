@@ -8,6 +8,25 @@ Connectors read the simulated sources the way they would read real ones: through
 
 One `extract()` call can yield several batches. Each is named after the caller's batch ID followed by what identifies the part (`run-7-00000`, `run-7-00001`, ...), so repeating an extraction gives the same IDs and loading can be idempotent by batch ID.
 
+## Loading and backfilling raw
+
+Pass a writable `DuckDBWarehouse` to `RawWriter`. It replaces each batch in one transaction, adds new source columns as they arrive and records `_ingested_at`, `_batch_id`, `_source`, `_schema_hash` and `_partition_date` on every row. The schema hash describes the source columns in that batch. The partition date is the UTC calendar date of `created_at`. Both source timestamps are stored as DuckDB timestamps with time zone so `max(updated_at)` compares instants.
+
+```python
+from datapulse_ingestion.backfill import Backfiller
+from datapulse_ingestion.writer import RawWriter
+
+writer = RawWriter(warehouse)
+since = writer.watermark("orders", orders.name)
+for batch in orders.extract(since=since, batch_id="run-7"):
+    writer.write("orders", batch)
+
+backfiller = Backfiller(writer, {"orders": orders, "products": products})
+backfiller.backfill("orders", day, country="MX")
+```
+
+Read the watermark at the start of a new incremental run. When replaying a run, reuse its original `since` and batch ID. Backfills read the requested partition from Postgres with SQL filters and filter REST records and all available CSV files in Python. CSV backfills replay files independently of the processed markers. Successful backfills replace the entire selected partition, including when the source has no matching rows. Country filtering is available for orders and customers.
+
 ## Postgres
 
 `PostgresSource` extracts the rows of one table whose cursor column (`updated_at` by default) is later than the `since` watermark, or every row when `since` is `None`. Rows come in batches ordered by the cursor and then the primary key, and each batch continues after the last row of the previous one, so rows that share a timestamp are never skipped or repeated. Each batch is a short query of its own, which keeps no transaction open while the caller loads a batch.
@@ -49,4 +68,6 @@ Pass an `httpx.Client` instead of a URL to control timeouts, headers or transpor
 | Module | What it provides |
 |---|---|
 | `datapulse_ingestion.sources` | `PostgresSource`, `CsvSource`, `RestSource`, the `ProcessedMarkers` protocol and `FileMarkerStore` |
+| `datapulse_ingestion.writer` | `RawWriter`, batch replacement and raw watermarks |
+| `datapulse_ingestion.backfill` | `Backfiller`, partition replacement from a configured source |
 | `datapulse_ingestion.errors` | `SourceResponseError`, raised when a source answers with something unusable |

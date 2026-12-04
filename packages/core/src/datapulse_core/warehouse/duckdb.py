@@ -7,7 +7,8 @@ writers must coordinate through the orchestrator.
 
 import threading
 import time
-from collections.abc import Mapping
+from collections.abc import Callable, Generator, Mapping
+from contextlib import AbstractContextManager, contextmanager, nullcontext
 from pathlib import Path
 from types import TracebackType
 from typing import Any, Self
@@ -25,6 +26,7 @@ from datapulse_core.interfaces import (
     PartitionSpec,
     QueryResult,
     TableRef,
+    Warehouse,
     validate_identifier,
 )
 
@@ -34,55 +36,26 @@ PROTECTED_SCHEMAS = frozenset({"raw", "staging", "marts", "sim"})
 """Schemas that hold real or ground-truth data and can never be a clone target."""
 
 _SYSTEM_SCHEMAS = frozenset({"information_schema", "pg_catalog"})
+_WRITE_LOCK = threading.Lock()
 
 
-class DuckDBWarehouse:
-    """A DuckDB database file (or an in-memory database for tests).
-
-    Args:
-        path: Database file, or `":memory:"` for a private in-memory database.
-        read_only: Open the file without write access; any write raises `WarehouseError`.
-    """
-
+class _DuckDBSession:
     dialect = "duckdb"
 
-    def __init__(self, path: str | Path = ":memory:", *, read_only: bool = False) -> None:
-        self.path = str(path)
-        self.read_only = read_only
-        self._connection: duckdb.DuckDBPyConnection | None = duckdb.connect(
-            self.path, read_only=read_only
-        )
-
-    # Lifecycle ------------------------------------------------------------------
-
-    def close(self) -> None:
-        """Close the connection; further calls raise `WarehouseError`."""
-        if self._connection is not None:
-            self._connection.close()
-            self._connection = None
-
-    def __enter__(self) -> Self:
-        return self
-
-    def __exit__(
-        self,
-        exc_type: type[BaseException] | None,
-        exc: BaseException | None,
-        traceback: TracebackType | None,
+    def __init__(
+        self, cursor: Callable[[], AbstractContextManager[duckdb.DuckDBPyConnection]]
     ) -> None:
-        self.close()
+        self._cursor = cursor
 
     # Warehouse protocol -----------------------------------------------------------
 
     def execute(self, sql: str, params: Mapping[str, Any] | None = None) -> None:
         """Run a statement that returns no rows."""
-        cursor = self._cursor()
-        try:
-            cursor.execute(sql, _params(params))
-        except duckdb.Error as exc:
-            raise _wrap(exc, sql) from exc
-        finally:
-            cursor.close()
+        with self._cursor() as cursor:
+            try:
+                cursor.execute(sql, _params(params))
+            except duckdb.Error as exc:
+                raise _wrap(exc, sql) from exc
 
     def query(
         self,
@@ -106,23 +79,23 @@ class DuckDBWarehouse:
         if limit is not None:
             statement = f"SELECT * FROM ({statement}) AS limited_query LIMIT {limit + 1}"
 
-        cursor = self._cursor()
-        timer = _start_timer(cursor, timeout_s)
-        started = time.perf_counter()
-        try:
-            relation = cursor.execute(statement, _params(params))
-            columns = tuple(str(description[0]) for description in relation.description or ())
-            rows = tuple(tuple(row) for row in relation.fetchall())
-        except duckdb.InterruptException as exc:
-            raise QueryTimeoutError(
-                f"query exceeded {timeout_s} s and was cancelled", context={"timeout_s": timeout_s}
-            ) from exc
-        except duckdb.Error as exc:
-            raise _wrap(exc, sql) from exc
-        finally:
-            if timer is not None:
-                timer.cancel()
-            cursor.close()
+        with self._cursor() as cursor:
+            timer = _start_timer(cursor, timeout_s)
+            started = time.perf_counter()
+            try:
+                relation = cursor.execute(statement, _params(params))
+                columns = tuple(str(description[0]) for description in relation.description or ())
+                rows = tuple(tuple(row) for row in relation.fetchall())
+            except duckdb.InterruptException as exc:
+                raise QueryTimeoutError(
+                    f"query exceeded {timeout_s} s and was cancelled",
+                    context={"timeout_s": timeout_s},
+                ) from exc
+            except duckdb.Error as exc:
+                raise _wrap(exc, sql) from exc
+            finally:
+                if timer is not None:
+                    timer.cancel()
         elapsed_ms = (time.perf_counter() - started) * 1000
 
         truncated = limit is not None and len(rows) > limit
@@ -208,12 +181,59 @@ class DuckDBWarehouse:
         )
         return target
 
-    # Internals --------------------------------------------------------------------
 
-    def _cursor(self) -> duckdb.DuckDBPyConnection:
+class DuckDBWarehouse(_DuckDBSession):
+    """A DuckDB database file (or an in-memory database for tests).
+
+    Args:
+        path: Database file, or `":memory:"` for a private in-memory database.
+        read_only: Open the file without write access; any write raises `WarehouseError`.
+    """
+
+    def __init__(self, path: str | Path = ":memory:", *, read_only: bool = False) -> None:
+        self.path = str(path)
+        self.read_only = read_only
+        self._connection: duckdb.DuckDBPyConnection | None = duckdb.connect(
+            self.path, read_only=read_only
+        )
+        super().__init__(self._new_cursor)
+
+    def close(self) -> None:
+        """Close the connection; further calls raise `WarehouseError`."""
+        if self._connection is not None:
+            self._connection.close()
+            self._connection = None
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> None:
+        self.close()
+
+    @contextmanager
+    def transaction(self) -> Generator[Warehouse]:
+        """Yield a session on one cursor and serialize write transactions in this process."""
+        with _WRITE_LOCK, self._new_cursor() as cursor:
+            session = _DuckDBSession(lambda: nullcontext(cursor))
+            session.execute("begin transaction")
+            try:
+                yield session
+            except BaseException:
+                session.execute("rollback")
+                raise
+            session.execute("commit")
+
+    @contextmanager
+    def _new_cursor(self) -> Generator[duckdb.DuckDBPyConnection]:
         if self._connection is None:
             raise WarehouseError("the warehouse connection is closed")
-        return self._connection.cursor()
+        with self._connection.cursor() as cursor:
+            yield cursor
 
 
 def _params(params: Mapping[str, Any] | None) -> dict[str, Any] | None:
