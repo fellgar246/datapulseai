@@ -19,7 +19,7 @@ from typing import Protocol, runtime_checkable
 import duckdb
 
 from datapulse_core.errors import ConflictError, InvalidInputError
-from datapulse_simulator._duckdb import ensure_sim_table
+from datapulse_simulator._duckdb import ensure_sim_table, sim_schema
 
 __all__ = [
     "TICK",
@@ -98,11 +98,14 @@ class DuckDBClockStore:
     def load(self) -> ClockState | None:
         if not self.path.exists():
             return None
-        with duckdb.connect(str(self.path)) as connection:
-            table = self._ensure_table(connection)
-            row = connection.execute(
-                f"select seed, start_utc, current_tick from {table} where name = ?", [self.name]
-            ).fetchone()
+        with duckdb.connect(str(self.path), read_only=True) as connection:
+            table = f"{sim_schema(connection)}.clock"
+            try:
+                row = connection.execute(
+                    f"select seed, start_utc, current_tick from {table} where name = ?", [self.name]
+                ).fetchone()
+            except duckdb.CatalogException:
+                return None
         if row is None:
             return None
         seed, start_utc, current_tick = row

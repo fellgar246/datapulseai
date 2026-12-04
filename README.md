@@ -185,6 +185,24 @@ The simulated payments API (`sim-payments-api`) listens on http://127.0.0.1:8100
 
 All services listen on `127.0.0.1` only. If port 5432, 6379 or 8100 is already in use, set `DATAPULSE_POSTGRES_PORT`, `DATAPULSE_REDIS_PORT` or `DATAPULSE_SIM_API_PORT` in `.env` and update the connection URLs to match. Roles and passwords are created only when the data volume is empty; after changing them, reset the volume with `docker compose --profile core down -v`.
 
+### ShopFlow ingestion with Dagster
+
+With the local services running, start the Dagster UI and daemon, then publish a tick from another terminal:
+
+```bash
+make dagster
+```
+
+```bash
+uv run --frozen datapulse sim tick
+```
+
+Open [the Dagster UI](http://127.0.0.1:3000) to inspect `raw/orders`, `raw/customers`, `raw/products` and `raw/payments`. The sensor reads the simulator clock and queues one `shopflow_raw` run per published tick. Runs share a queue with a one-run limit. Dagster stores the queue, sensor cursor and run history under `data/dagster`.
+
+Set `DATAPULSE_PAYMENTS_API_URL` in `.env` if the payments API uses a different address. Dagster shares `DATAPULSE_SIM_STATE_PATH`, `DATAPULSE_LANDING_DIR` and `DATAPULSE_WAREHOUSE_PATH` with the local platform. Each run reads from the current raw watermarks and consumes the changes available when its assets execute. The run's `tick` tag identifies the event that queued it. Each asset reports `rows_written` and the `schema_hash` of the last batch it wrote. The hash is empty if there are zero new rows.
+
+Tick numbers identify runs within a single simulation. When starting a fresh simulation with `datapulse sim run`, use a fresh Dagster instance, raw warehouse and landing directory to restart ingestion at tick 0.
+
 ## Development
 
 | Command | What it does |

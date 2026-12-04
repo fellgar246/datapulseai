@@ -14,13 +14,13 @@ from pathlib import Path
 from typing import Annotated, Literal, Self
 
 from pydantic import (
+    AfterValidator,
     AliasChoices,
     Field,
     HttpUrl,
     RedisDsn,
     SecretStr,
     ValidationError,
-    field_validator,
     model_validator,
 )
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -28,7 +28,13 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 from datapulse_core.errors import ConfigurationError
 from datapulse_core.models import Severity
 
-__all__ = ["Settings", "get_settings", "load_settings"]
+__all__ = [
+    "Settings",
+    "ShopFlowSettings",
+    "get_settings",
+    "load_settings",
+    "load_shopflow_settings",
+]
 
 ENV_PREFIX = "DATAPULSE_"
 
@@ -42,9 +48,17 @@ PositiveInt = Annotated[int, Field(gt=0)]
 Probability = Annotated[float, Field(ge=0.0, le=1.0)]
 
 
-class Settings(BaseSettings):
-    """Validated DataPulse configuration. Instances are immutable."""
+def _require_postgres_url(value: SecretStr) -> SecretStr:
+    scheme = value.get_secret_value().split("://", 1)[0]
+    if scheme != "postgresql" and not scheme.startswith("postgresql+"):
+        raise ValueError("must be a postgresql:// or postgresql+<driver>:// URL")
+    return value
 
+
+PostgresUrl = Annotated[SecretStr, AfterValidator(_require_postgres_url)]
+
+
+class _DataPulseSettings(BaseSettings):
     model_config = SettingsConfigDict(
         env_prefix=ENV_PREFIX,
         env_file=".env",
@@ -54,27 +68,47 @@ class Settings(BaseSettings):
         frozen=True,
     )
 
-    env: Environment = "local"
-    """Where the platform runs; changes defaults such as log rendering and endpoints."""
+    @classmethod
+    def env_var_name(cls, field_name: str) -> str:
+        """Return the environment variable that sets `field_name`."""
+        alias = cls.model_fields[field_name].validation_alias
+        if isinstance(alias, AliasChoices) and isinstance(alias.choices[0], str):
+            return alias.choices[0]
+        return f"{ENV_PREFIX}{field_name.upper()}"
 
-    # Metadata store: one connection URL per least-privilege database role.
-    db_url: SecretStr
-    """Connection URL of the API role (`datapulse_api`)."""
-    db_agent_url: SecretStr
-    """Connection URL of the read-only agent role (`datapulse_agent`)."""
-    db_executor_url: SecretStr
-    """Connection URL of the executor role (`datapulse_executor`)."""
-    db_pipeline_url: SecretStr
+
+class ShopFlowSettings(_DataPulseSettings):
+    """Configuration used to ingest data from ShopFlow."""
+
+    db_pipeline_url: PostgresUrl
     """Connection URL of the pipeline role (`datapulse_pipeline`)."""
-    db_simulator_url: SecretStr | None = None
-    """Connection URL of the simulator role (`datapulse_simulator`); only the simulator needs it."""
 
     landing_dir: Path = Path("./data/landing")
     """Directory where the simulator drops file-based sources, such as the products CSV."""
 
+    payments_api_url: HttpUrl = HttpUrl("http://127.0.0.1:8100")
+    """Base URL of the ShopFlow payments API."""
+
     warehouse_kind: WarehouseKind = "duckdb"
     warehouse_path: Path = Path("./data/warehouse.duckdb")
     """DuckDB database file; used when `warehouse_kind` is `duckdb`."""
+
+
+class Settings(ShopFlowSettings):
+    """Validated DataPulse configuration. Instances are immutable."""
+
+    env: Environment = "local"
+    """Where the platform runs; changes defaults such as log rendering and endpoints."""
+
+    # Metadata store: one connection URL per least-privilege database role.
+    db_url: PostgresUrl
+    """Connection URL of the API role (`datapulse_api`)."""
+    db_agent_url: PostgresUrl
+    """Connection URL of the read-only agent role (`datapulse_agent`)."""
+    db_executor_url: PostgresUrl
+    """Connection URL of the executor role (`datapulse_executor`)."""
+    db_simulator_url: SecretStr | None = None
+    """Connection URL of the simulator role (`datapulse_simulator`); only the simulator needs it."""
 
     redis_url: RedisDsn
     """Redis instance that backs the task queue."""
@@ -116,14 +150,6 @@ class Settings(BaseSettings):
     langfuse_public_key: str | None = None
     langfuse_secret_key: SecretStr | None = None
 
-    @field_validator("db_url", "db_agent_url", "db_executor_url", "db_pipeline_url")
-    @classmethod
-    def _require_postgres_url(cls, value: SecretStr) -> SecretStr:
-        scheme = value.get_secret_value().split("://", 1)[0]
-        if scheme != "postgresql" and not scheme.startswith("postgresql+"):
-            raise ValueError("must be a postgresql:// or postgresql+<driver>:// URL")
-        return value
-
     @model_validator(mode="after")
     def _require_api_key_for_live_calls(self) -> Self:
         needs_key = self.llm_provider == "anthropic" and self.llm_mode in ("live", "record")
@@ -132,14 +158,6 @@ class Settings(BaseSettings):
                 f"ANTHROPIC_API_KEY is required when {ENV_PREFIX}LLM_MODE is {self.llm_mode!r}"
             )
         return self
-
-    @classmethod
-    def env_var_name(cls, field_name: str) -> str:
-        """Return the environment variable that sets `field_name`."""
-        alias = cls.model_fields[field_name].validation_alias
-        if isinstance(alias, AliasChoices) and isinstance(alias.choices[0], str):
-            return alias.choices[0]
-        return f"{ENV_PREFIX}{field_name.upper()}"
 
 
 def load_settings(env_file: str | Path | None = ".env") -> Settings:
@@ -154,10 +172,12 @@ def load_settings(env_file: str | Path | None = ".env") -> Settings:
             The message names every offending environment variable and never
             includes the rejected values, which may be secrets.
     """
-    try:
-        return Settings(_env_file=env_file)  # pyright: ignore[reportCallIssue]
-    except ValidationError as exc:
-        raise _to_configuration_error(exc) from None
+    return _load_settings(Settings, env_file)
+
+
+def load_shopflow_settings(env_file: str | Path | None = ".env") -> ShopFlowSettings:
+    """Load only the settings needed by the ShopFlow ingestion pipeline."""
+    return _load_settings(ShopFlowSettings, env_file)
 
 
 @lru_cache(maxsize=1)
@@ -166,7 +186,16 @@ def get_settings() -> Settings:
     return load_settings()
 
 
-def _to_configuration_error(exc: ValidationError) -> ConfigurationError:
+def _load_settings[T: _DataPulseSettings](settings_type: type[T], env_file: str | Path | None) -> T:
+    try:
+        return settings_type(_env_file=env_file)  # pyright: ignore[reportCallIssue]
+    except ValidationError as exc:
+        raise _to_configuration_error(settings_type, exc) from None
+
+
+def _to_configuration_error(
+    settings_type: type[_DataPulseSettings], exc: ValidationError
+) -> ConfigurationError:
     missing: list[str] = []
     invalid: list[str] = []
     problems: list[str] = []
@@ -176,7 +205,7 @@ def _to_configuration_error(exc: ValidationError) -> ConfigurationError:
             problems.append(error["msg"].removeprefix("Value error, "))
             continue
         field = str(loc[0])
-        name = Settings.env_var_name(field) if field in Settings.model_fields else field
+        name = settings_type.env_var_name(field) if field in settings_type.model_fields else field
         if error["type"] == "missing":
             missing.append(name)
         else:

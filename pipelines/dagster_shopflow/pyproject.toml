@@ -1,0 +1,29 @@
+[project]
+name = "datapulse-dagster-shopflow"
+version = "0.1.0"
+description = "Dagster orchestration of ShopFlow ingestion."
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "dagster>=1.13,<2",
+    "dagster-webserver>=1.13,<2",
+    "datapulse-core",
+    "datapulse-ingestion",
+    "datapulse-simulator",
+    "duckdb>=2.0.1",
+    "httpx>=0.29.0",
+    "pydantic>=2.14.4",
+    "sqlalchemy>=2.1.9",
+]
+
+[build-system]
+requires = ["uv_build>=0.9,<0.10"]
+build-backend = "uv_build"
+
+[tool.uv.sources]
+datapulse-core = { workspace = true }
+datapulse-ingestion = { workspace = true }
+datapulse-simulator = { workspace = true }
+
+[tool.dagster]
+module_name = "datapulse_dagster_shopflow.definitions"
+code_location_name = "shopflow"

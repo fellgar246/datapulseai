@@ -18,6 +18,7 @@ dependencies = [
     "datapulse-executor",
     "datapulse-api",
     "datapulse-worker",
+    "datapulse-dagster-shopflow",
 ]
 
 [tool.uv]
@@ -27,7 +28,7 @@ package = false
 required-version = ">=0.9.9"
 
 [tool.uv.workspace]
-members = ["packages/*", "apps/api", "apps/worker"]
+members = ["packages/*", "apps/api", "apps/worker", "pipelines/dagster_shopflow"]
 
 [tool.uv.sources]
 datapulse-core = { workspace = true }
@@ -42,6 +43,7 @@ datapulse-rag = { workspace = true }
 datapulse-executor = { workspace = true }
 datapulse-api = { workspace = true }
 datapulse-worker = { workspace = true }
+datapulse-dagster-shopflow = { workspace = true }
 
 [dependency-groups]
 dev = [
@@ -57,7 +59,7 @@ dev = [
 
 # Coverage of library and application code; `make cov` and CI fail below 80%.
 [tool.coverage.run]
-source = ["packages", "apps"]
+source = ["packages", "apps", "pipelines"]
 omit = ["*/tests/*"]
 branch = true
 

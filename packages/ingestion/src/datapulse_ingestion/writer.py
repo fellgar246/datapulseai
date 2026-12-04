@@ -1,7 +1,7 @@
 """Transactional loading of source batches into the DuckDB raw layer."""
 
 from collections.abc import Iterable, Mapping
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, time
 from typing import Any
 
@@ -10,7 +10,7 @@ from datapulse_core.interfaces import RecordBatch, TableRef, TransactionalWareho
 from datapulse_core.schema import schema_hash
 from datapulse_ingestion.sources._common import Now, utc_now
 
-__all__ = ["RawWriter"]
+__all__ = ["RawWriteResult", "RawWriter"]
 
 _CONTROL_COLUMNS = {
     "_ingested_at": "TIMESTAMPTZ",
@@ -23,6 +23,12 @@ _NULL_TYPE = '"NULL"'
 _SIGNED_INTEGERS = {"TINYINT", "SMALLINT", "INTEGER", "BIGINT"}
 
 
+@dataclass(frozen=True, slots=True)
+class RawWriteResult:
+    rows_written: int
+    schema_hash: str | None
+
+
 class RawWriter:
     """Loads batches and derives incremental watermarks from the rows in raw."""
 
@@ -32,18 +38,30 @@ class RawWriter:
 
     def write(self, dataset: str, batch: RecordBatch) -> int:
         """Replace the rows of `batch.batch_id` with this batch and return the count inserted."""
+        return self.write_batches(dataset, (batch,)).rows_written
+
+    def write_batches(self, dataset: str, batches: Iterable[RecordBatch]) -> RawWriteResult:
+        """Replace batches atomically, reporting the count and the last nonempty batch's hash.
+
+        Use this to load all pages of an incremental extraction together. If a page fails,
+        the preceding pages cannot advance the watermark and hide rows with equal timestamps.
+        """
         table = _raw_table(dataset)
+        rows_written = 0
+        digest: str | None = None
         with self._warehouse.transaction() as session:
             columns = _columns(session, table)
             schema, target = _location(session, table)
-            if columns:
-                session.execute(
-                    f"delete from {target} where _batch_id = $batch_id",
-                    {"batch_id": batch.batch_id},
-                )
-            if batch.records:
-                _insert(session, schema, target, columns, batch, self._now())
-        return len(batch.records)
+            for batch in batches:
+                if columns:
+                    session.execute(
+                        f"delete from {target} where _batch_id = $batch_id",
+                        {"batch_id": batch.batch_id},
+                    )
+                if batch.records:
+                    digest = _insert(session, schema, target, columns, batch, self._now())
+                    rows_written += len(batch.records)
+        return RawWriteResult(rows_written, digest)
 
     def watermark(self, dataset: str, source: str | None = None) -> datetime | None:
         """Return the greatest `updated_at` in raw, optionally scoped to one source."""
@@ -178,7 +196,7 @@ def _insert(
     existing: dict[str, str],
     batch: RecordBatch,
     ingested_at: datetime,
-) -> None:
+) -> str:
     partitions = [_partition_date(row) for row in batch.records]
     expressions, params = _batch_values(batch)
     input_types = session.query(f"describe select {expressions}", params).rows
@@ -227,3 +245,4 @@ def _insert(
             "partitions": partitions,
         },
     )
+    return digest

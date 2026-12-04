@@ -112,6 +112,8 @@ class CsvSource:
             in `<directory>/.processed`.
         batch_size: Most rows per batch.
         now: Clock for `RecordBatch.extracted_at`.
+        stable_batch_ids: Use file name and content to identify batches across incremental runs.
+            Keep the batch size fixed when replaying a file with this option.
     """
 
     def __init__(
@@ -123,6 +125,7 @@ class CsvSource:
         markers: ProcessedMarkers | None = None,
         batch_size: int = DEFAULT_BATCH_SIZE,
         now: Now = utc_now,
+        stable_batch_ids: bool = False,
     ) -> None:
         self.directory = Path(directory)
         self.name = name or self.directory.name
@@ -130,6 +133,7 @@ class CsvSource:
         self.batch_size = check_batch_size(batch_size)
         self._contract = contract
         self._now = now
+        self._stable_batch_ids = stable_batch_ids
 
     def contract(self) -> type[BaseModel]:
         return self._contract
@@ -154,10 +158,11 @@ class CsvSource:
     def _extract(self, batch_id: str, *, unprocessed_only: bool) -> Iterator[RecordBatch]:
         for path, content, digest in self._files(unprocessed_only=unprocessed_only):
             rows = _parse(content)
+            prefix = digest if unprocessed_only and self._stable_batch_ids else batch_id
             for part, start in enumerate(range(0, len(rows), self.batch_size)):
                 yield RecordBatch(
                     source=self.name,
-                    batch_id=part_id(batch_id, path.stem, part),
+                    batch_id=part_id(prefix, path.stem, part),
                     records=rows[start : start + self.batch_size],
                     extracted_at=self._now(),
                 )

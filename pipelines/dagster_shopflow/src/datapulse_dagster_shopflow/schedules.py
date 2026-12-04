@@ -1,0 +1,44 @@
+"""Start raw ingestion for each published simulator tick."""
+
+import duckdb
+from dagster import (
+    AssetSelection,
+    DefaultSensorStatus,
+    ResourceParam,
+    RunRequest,
+    SensorEvaluationContext,
+    SensorResult,
+    SkipReason,
+    define_asset_job,  # pyright: ignore[reportUnknownVariableType]
+    sensor,  # pyright: ignore[reportUnknownVariableType]
+)
+
+from datapulse_dagster_shopflow.assets.raw import RAW_ASSETS
+from datapulse_simulator.clock import ClockStore
+
+raw_job = define_asset_job("shopflow_raw", selection=AssetSelection.assets(*RAW_ASSETS))
+
+
+@sensor(job=raw_job, default_status=DefaultSensorStatus.RUNNING)
+def simulator_tick_sensor(
+    context: SensorEvaluationContext, simulator_clock: ResourceParam[ClockStore]
+) -> SensorResult:
+    try:
+        state = simulator_clock.load()
+    except duckdb.IOException as exc:
+        if "could not set lock" not in str(exc).lower():
+            raise
+        return SensorResult(skip_reason=SkipReason("The simulator is updating its clock."))
+
+    next_tick = state.current_tick if state else 0
+    last_requested = int(context.cursor) if context.cursor is not None else -1
+    # current_tick points to the next tick to publish. Catch up through the last completed one.
+    if next_tick <= last_requested + 1:
+        return SensorResult(skip_reason=SkipReason("No new simulator ticks have been published."))
+    return SensorResult(
+        run_requests=[
+            RunRequest(run_key=str(tick), tags={"tick": str(tick)})
+            for tick in range(last_requested + 1, next_tick)
+        ],
+        cursor=str(next_tick - 1),
+    )

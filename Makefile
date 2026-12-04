@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help install hooks lint fmt typecheck test test-llm cov migrate migration api pre-commit check clean
+.PHONY: help install hooks lint fmt typecheck test test-llm cov migrate migration api dagster pre-commit check clean
 
 UV := uv run --frozen
 
@@ -42,6 +42,11 @@ migration: ## Create a migration from model changes: make migration m="add x"
 
 api: ## Run the API with auto-reload on http://127.0.0.1:8000
 	$(UV) uvicorn datapulse_api.main:create_app --factory --reload --host 127.0.0.1 --port 8000
+
+dagster: ## Run the ShopFlow Dagster UI and daemon on http://127.0.0.1:3000
+	mkdir -p data/dagster
+	cp pipelines/dagster_shopflow/dagster.yaml data/dagster/dagster.yaml
+	DAGSTER_HOME="$(CURDIR)/data/dagster" $(UV) dagster dev -m datapulse_dagster_shopflow.definitions
 
 pre-commit: ## Run every pre-commit hook on all files
 	$(UV) pre-commit run --all-files
