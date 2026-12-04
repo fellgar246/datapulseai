@@ -25,13 +25,16 @@ def test_simulator_raw_and_dbt_build(
     migrated: Database, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     warehouse_path = tmp_path / "warehouse.duckdb"
+    state_path = tmp_path / "sim.duckdb"
     monkeypatch.setenv("DATAPULSE_WAREHOUSE_PATH", str(warehouse_path))
+    monkeypatch.setenv("DATAPULSE_SIM_STATE_PATH", str(state_path))
     monkeypatch.setenv("DATAPULSE_WAREHOUSE_KIND", "duckdb")
     monkeypatch.setenv("DATAPULSE_DB_PIPELINE_URL", migrated.url_for("datapulse_pipeline"))
     settings = SimulatorSettings(
-        state_path=tmp_path / "sim.duckdb",
+        state_path=state_path,
         landing_dir=tmp_path / "landing",
         scenarios_dir=SCENARIOS,
+        dbt_project_dir=SCENARIOS.parents[1] / "pipelines" / "dbt_shopflow",
         start=datetime(2026, 1, 5, tzinfo=UTC),
         customers=50,
         products=12,
@@ -86,6 +89,7 @@ def test_simulator_raw_and_dbt_build(
                 )
 
             simulator.activate("schema_drift_amount", start_tick=3)
+            simulator.activate("revenue_join_fanout", start_tick=3)
             simulator.tick()
             # An older raw replay with a later ingest time must not win over the source version.
             with DuckDBWarehouse(warehouse_path) as warehouse:
@@ -103,6 +107,7 @@ def test_simulator_raw_and_dbt_build(
                 )
             drifted_run = job.execute_in_process(resources=resources, tags={"tick": "3"})
             assert drifted_run.success
+            simulator.deactivate("revenue_join_fanout")
 
         with DuckDBWarehouse(warehouse_path, read_only=True) as warehouse:
             orders, known_amounts = warehouse.query(
@@ -110,6 +115,13 @@ def test_simulator_raw_and_dbt_build(
             ).rows[0]
             assert orders > 0
             assert known_amounts == 0
+            [joined_orders] = warehouse.query(
+                "select sum(order_count) from marts.daily_revenue"
+            ).rows[0]
+            [placed_orders] = warehouse.query(
+                "select count(*) from staging.stg_orders where status = 'placed'"
+            ).rows[0]
+            assert joined_orders > placed_orders
             assert (
                 warehouse.query(
                     "select count(*) from marts.daily_revenue where revenue is null"

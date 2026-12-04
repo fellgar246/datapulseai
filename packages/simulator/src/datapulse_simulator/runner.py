@@ -44,6 +44,7 @@ from datapulse_simulator.faults import (
     load_scenarios,
 )
 from datapulse_simulator.faults.activations import DuckDBActivationStore
+from datapulse_simulator.faults.models import ModelFaultWorkspace
 from datapulse_simulator.generators import (
     DEFAULT_PROFILE,
     OrderProfile,
@@ -95,6 +96,7 @@ class SimulatorSettings(BaseSettings):
     state_path: Path = Path("./data/sim.duckdb")
     """DuckDB file with the clock, the activations and the fault log."""
     scenarios_dir: Path = Path("./evals/scenarios")
+    dbt_project_dir: Path = Path("./pipelines/dbt_shopflow")
     seed: int = 42
     """Seed of a simulation started by `tick` when none exists."""
     start: AwareDatetime = datetime(2026, 1, 5, tzinfo=UTC)
@@ -288,7 +290,10 @@ class Simulator:
     ) -> None:
         self.settings = settings
         self._publisher = publisher
-        self._mutations = mutations
+        self._model_faults = ModelFaultWorkspace(
+            settings.state_path, settings.dbt_project_dir, settings.scenarios_dir
+        )
+        self._mutations = {"alter_model": self._model_faults.apply, **mutations}
         self._clocks = DuckDBClockStore(settings.state_path)
         self._log = DuckDBFaultLog(settings.state_path)
         self._activations = DuckDBActivationStore(settings.state_path)
@@ -341,12 +346,12 @@ class Simulator:
         """
         scenarios = self.scenarios()
         _scenario(scenarios, scenario_id)
-        if at_tick is None:
-            clock = self._clocks.load()
-            at_tick = clock.current_tick if clock else 0
+        clock = self._clocks.load()
+        next_tick = clock.current_tick if clock else 0
         engine = self._engine(scenarios, seed=self.settings.seed)
-        engine.deactivate(scenario_id, at_tick=at_tick)
+        engine.deactivate(scenario_id, at_tick=next_tick if at_tick is None else at_tick)
         self._activations.save(engine.activations)
+        self._model_faults.reconcile(engine.activations, next_tick)
 
     def tick(self, count: int = 1) -> list[TickReport]:
         """Simulate the next `count` ticks, starting a simulation if there is none."""
@@ -370,6 +375,7 @@ class Simulator:
         scenarios = self.scenarios()
         chosen = [_scenario(scenarios, scenario_id) for scenario_id in scenario_ids]
         publisher = self.publisher
+        self._model_faults.reset()
         clock = SimulationClock.reset(self._clocks, seed=seed, start=self.settings.start)
         self._log.clear(seed=seed)
         publisher.reset()
@@ -388,11 +394,13 @@ class Simulator:
         )
         engine = self._engine(self.scenarios(), seed=clock.seed, history=generator.batch_at)
         reports: list[TickReport] = []
+        self._model_faults.reconcile(engine.activations, clock.current_tick)
         for _ in range(count):
             tick = clock.current_tick
             batch = engine.apply(generator.batch_at(tick))
             published = self.publisher.publish(batch)
             clock.advance()
+            self._model_faults.reconcile(engine.activations, clock.current_tick)
             applied = tuple(a.scenario.id for a in engine.active_at(tick))
             reports.append(TickReport(tick, batch.tick_start, published, applied))
         return reports

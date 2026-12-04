@@ -132,6 +132,20 @@ data-pulse-ai/
 
 ## Getting started
 
+### Run the 48-tick demo
+
+With Docker Compose running, execute:
+
+```bash
+make demo
+```
+
+The demo creates `.env` if needed, starts the `core` services in the `datapulse-demo` Compose project, applies the migrations, and simulates 48 ticks with all seven scenarios. It materializes `raw`, `staging` and `marts` in a single Dagster run tagged with tick `47`, using the fan-out revision for that tick. The script verifies the tick count, all seven mutations in `sim.fault_log`, and a populated `marts.daily_revenue` after `dbt build`. It prints the Dagster and API URLs when the checks pass.
+
+Each invocation uses a fresh warehouse and Dagster history inside the demo project. The simulator tick sensor starts stopped in this project because the script triggers the run directly. To stop the demo, run `docker compose --project-name datapulse-demo --profile core down`.
+
+### Install the development workspace
+
 Requirements: [uv](https://docs.astral.sh/uv/) and Python 3.12 (uv can install it with `uv python install 3.12`).
 
 ```bash
@@ -146,11 +160,11 @@ make hooks
 
 ### Local services
 
-Postgres 16 with pgvector (metadata store), Redis (task queue) and the simulated ShopFlow payments API run with Docker Compose. Copy the example configuration and start the `core` profile (the first start builds the Python image):
+The Docker Compose `core` profile includes Postgres, Redis, the simulated payments API, the DataPulse API and Dagster. To run the API and Dagster from your development checkout, start just the backing services:
 
 ```bash
 cp .env.example .env
-docker compose --profile core up -d --wait
+docker compose --profile core up -d --wait postgres redis sim-payments-api
 ```
 
 On the first start, `infra/docker/postgres/init.sql` enables pgvector and creates one login role per component, each with the least privileges it needs:
@@ -183,7 +197,7 @@ The API runs on http://127.0.0.1:8000 with interactive docs at `/docs`; `GET /re
 
 The simulated payments API (`sim-payments-api`) listens on http://127.0.0.1:8100; see the [simulator README](packages/simulator/README.md#publishing) for its endpoint and how to make it slow or flaky.
 
-All services listen on `127.0.0.1` only. If port 5432, 6379 or 8100 is already in use, set `DATAPULSE_POSTGRES_PORT`, `DATAPULSE_REDIS_PORT` or `DATAPULSE_SIM_API_PORT` in `.env` and update the connection URLs to match. Roles and passwords are created only when the data volume is empty; after changing them, reset the volume with `docker compose --profile core down -v`.
+Compose publishes services on `127.0.0.1`. If a port is in use, set `DATAPULSE_POSTGRES_PORT`, `DATAPULSE_REDIS_PORT`, `DATAPULSE_SIM_API_PORT`, `DATAPULSE_API_PORT` or `DATAPULSE_DAGSTER_PORT` in `.env`. Update any host-side connection URLs to match. Roles and passwords are created only when the data volume is empty; after changing them, reset the volume with `docker compose --profile core down -v`.
 
 ### ShopFlow ingestion and transformations with Dagster
 

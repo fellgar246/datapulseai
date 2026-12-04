@@ -149,9 +149,12 @@ def test_activations_persist_and_drive_the_state(
         return {s.scenario.id: s.state for s in status.scenarios}
 
     assert states() == {
+        "currency_mxn_shift": "inactive",
         "duplicate_batch_retry": "inactive",
         "late_payments": "scheduled",
+        "missing_country_partition": "inactive",
         "null_customer_fk": "active",
+        "revenue_join_fanout": "inactive",
         "schema_drift_amount": "inactive",
     }
     reports = Simulator(settings, publisher=publisher).tick(3)

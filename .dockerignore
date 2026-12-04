@@ -5,9 +5,14 @@
 !uv.lock
 !README.md
 !LICENSE
+!alembic.ini
+!migrations/
 !packages/
 !apps/
 !pipelines/
+!evals/
+evals/*
+!evals/scenarios/
 **/__pycache__
 **/.pytest_cache
 **/tests

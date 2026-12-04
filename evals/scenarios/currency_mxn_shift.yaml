@@ -1,0 +1,20 @@
+id: currency_mxn_shift
+title: Mexican orders report pesos under a USD label
+target: source.orders
+start_tick: 12
+end_tick: 17
+mutation:
+  type: change_unit
+  column: amount
+  factor: '17.35'
+  where:
+    country: MX
+    currency: USD
+ground_truth:
+  root_node: source.orders.amount
+  category: upstream_bug
+  affected: [raw.orders, staging.stg_orders, marts.daily_revenue, marts.customer_ltv, marts.product_performance]
+expected:
+  detection_kinds: [distribution, reconciliation]
+  max_ticks_to_detect: 2
+  acceptable_actions: [sql_patch, backfill]

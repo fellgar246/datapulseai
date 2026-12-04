@@ -8,6 +8,23 @@
 
 name: datapulse
 
+x-shopflow-environment: &shopflow-environment
+  DATAPULSE_DB_PIPELINE_URL: postgresql+psycopg://datapulse_pipeline:${DATAPULSE_DB_PIPELINE_PASSWORD:?set DATAPULSE_DB_PIPELINE_PASSWORD in .env}@postgres:5432/datapulse
+  DATAPULSE_DB_SIMULATOR_URL: postgresql+psycopg://datapulse_simulator:${DATAPULSE_DB_SIMULATOR_PASSWORD:?set DATAPULSE_DB_SIMULATOR_PASSWORD in .env}@postgres:5432/datapulse
+  DATAPULSE_REDIS_URL: redis://redis:6379/0
+  DATAPULSE_SIM_STATE_PATH: ${DATAPULSE_SHOPFLOW_DATA_DIR:-/data}/sim.duckdb
+  DATAPULSE_LANDING_DIR: ${DATAPULSE_SHOPFLOW_DATA_DIR:-/data}/landing
+  DATAPULSE_WAREHOUSE_PATH: ${DATAPULSE_SHOPFLOW_DATA_DIR:-/data}/warehouse.duckdb
+  DATAPULSE_PAYMENTS_API_URL: http://sim-payments-api:8000
+
+x-dagster-image: &dagster-image
+  image: datapulse-dagster:local
+  build:
+    context: .
+    dockerfile: infra/docker/python/Dockerfile
+    args:
+      PACKAGE: datapulse-dagster-shopflow
+
 services:
   postgres:
     image: pgvector/pgvector:pg16
@@ -86,6 +103,83 @@ services:
       start_period: 10s
     restart: unless-stopped
 
+  api:
+    build:
+      context: .
+      dockerfile: infra/docker/python/Dockerfile
+      args:
+        PACKAGE: datapulse-api
+    image: datapulse-api:local
+    profiles: [core, full]
+    command: [uvicorn, datapulse_api.main:create_app, --factory, --host=0.0.0.0, --port=8000]
+    environment:
+      <<: *shopflow-environment
+      DATAPULSE_DB_URL: postgresql+psycopg://datapulse_api:${DATAPULSE_DB_API_PASSWORD:?set DATAPULSE_DB_API_PASSWORD in .env}@postgres:5432/datapulse
+      DATAPULSE_DB_AGENT_URL: postgresql+psycopg://datapulse_agent:${DATAPULSE_DB_AGENT_PASSWORD:?set DATAPULSE_DB_AGENT_PASSWORD in .env}@postgres:5432/datapulse
+      DATAPULSE_DB_EXECUTOR_URL: postgresql+psycopg://datapulse_executor:${DATAPULSE_DB_EXECUTOR_PASSWORD:?set DATAPULSE_DB_EXECUTOR_PASSWORD in .env}@postgres:5432/datapulse
+      DATAPULSE_JWT_SECRET: ${DATAPULSE_JWT_SECRET:?set DATAPULSE_JWT_SECRET in .env}
+    ports:
+      - "127.0.0.1:${DATAPULSE_API_PORT:-8000}:8000"
+    volumes:
+      - shopflow-data:/data
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/readyz', timeout=3)"]
+      interval: 5s
+      timeout: 4s
+      retries: 12
+      start_period: 10s
+    restart: unless-stopped
+
+  dagster:
+    <<: *dagster-image
+    profiles: [core, full]
+    command:
+      - sh
+      - -ec
+      - |
+        mkdir -p "$$DAGSTER_HOME"
+        cp pipelines/dagster_shopflow/dagster.yaml "$$DAGSTER_HOME/dagster.yaml"
+        exec dagster dev --use-legacy-code-server-behavior \
+          -m datapulse_dagster_shopflow.definitions --host 0.0.0.0 --port 3000
+    environment:
+      <<: *shopflow-environment
+      DAGSTER_HOME: ${DATAPULSE_SHOPFLOW_DATA_DIR:-/data}/dagster
+      DATAPULSE_SIM_TICK_SENSOR_ENABLED: ${DATAPULSE_SIM_TICK_SENSOR_ENABLED:-1}
+    ports:
+      - "127.0.0.1:${DATAPULSE_DAGSTER_PORT:-3000}:3000"
+    volumes:
+      - shopflow-data:/data
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      sim-payments-api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:3000/server_info', timeout=3)"]
+      interval: 5s
+      timeout: 4s
+      retries: 18
+      start_period: 15s
+    restart: unless-stopped
+
+  migrate:
+    <<: *dagster-image
+    profiles: [tools]
+    command: [alembic, upgrade, head]
+    environment:
+      DATAPULSE_DB_MIGRATION_URL: postgresql+psycopg://datapulse_admin:${DATAPULSE_POSTGRES_PASSWORD:?set DATAPULSE_POSTGRES_PASSWORD in .env}@postgres:5432/datapulse
+    depends_on:
+      postgres:
+        condition: service_healthy
+
 volumes:
   postgres-data:
   redis-data:
+  shopflow-data:

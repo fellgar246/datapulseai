@@ -1,5 +1,7 @@
 """Start raw ingestion for each published simulator tick."""
 
+import os
+
 import duckdb
 from dagster import (
     AssetSelection,
@@ -24,7 +26,14 @@ shopflow_job = define_asset_job(
 )
 
 
-@sensor(job=shopflow_job, default_status=DefaultSensorStatus.RUNNING)
+@sensor(
+    job=shopflow_job,
+    default_status=(
+        DefaultSensorStatus.STOPPED
+        if os.getenv("DATAPULSE_SIM_TICK_SENSOR_ENABLED") == "0"
+        else DefaultSensorStatus.RUNNING
+    ),
+)
 def simulator_tick_sensor(
     context: SensorEvaluationContext,
     simulator_clock: ResourceParam[ClockStore],

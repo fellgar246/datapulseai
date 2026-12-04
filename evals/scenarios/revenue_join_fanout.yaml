@@ -1,0 +1,17 @@
+id: revenue_join_fanout
+title: Revenue joins orders to all captured payments on the same UTC day
+target: marts.daily_revenue
+start_tick: 42
+end_tick: null
+mutation:
+  type: alter_model
+  model: daily_revenue
+  patch: revenue_join_fanout.patch
+ground_truth:
+  root_node: marts.daily_revenue
+  category: transform_logic
+  affected: [marts.daily_revenue, marts.daily_revenue.order_count, marts.daily_revenue.revenue]
+expected:
+  detection_kinds: [reconciliation, distribution]
+  max_ticks_to_detect: 2
+  acceptable_actions: [revert_commit, rerun]

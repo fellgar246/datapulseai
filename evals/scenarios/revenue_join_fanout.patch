@@ -1,0 +1,18 @@
+diff --git a/models/marts/daily_revenue.sql b/models/marts/daily_revenue.sql
+--- a/models/marts/daily_revenue.sql
++++ b/models/marts/daily_revenue.sql
+@@ -1,6 +1,5 @@
+ with captured_orders as (
+-    -- Several payment attempts can refer to the same order.
+-    select distinct order_id
++    select order_id, created_at
+     from {{ ref('stg_payments') }}
+     where status = 'captured'
+ )
+@@ -13,4 +12,5 @@
+ from {{ ref('stg_orders') }} as orders
+-inner join captured_orders as payments on orders.order_id = payments.order_id
++inner join captured_orders as payments
++    on cast(orders.created_at at time zone 'UTC' as date) = cast(payments.created_at at time zone 'UTC' as date)
+ where orders.status = 'placed'
+ group by 1, 2, 3

@@ -7,6 +7,7 @@
 data/
 *.duckdb
 *.duckdb.wal
+*.duckdb.models/
 
 # Python
 .venv/

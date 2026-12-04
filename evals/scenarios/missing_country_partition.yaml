@@ -1,0 +1,17 @@
+id: missing_country_partition
+title: Brazilian orders go missing from the hourly export
+target: source.orders
+start_tick: 36
+end_tick: 41
+mutation:
+  type: drop_partition
+  column: country
+  value: BR
+ground_truth:
+  root_node: source.orders
+  category: upstream_bug
+  affected: [raw.orders, raw.payments, staging.stg_orders, staging.stg_payments, marts.daily_revenue, marts.customer_ltv, marts.product_performance]
+expected:
+  detection_kinds: [volume, freshness]
+  max_ticks_to_detect: 2
+  acceptable_actions: [backfill, rerun]

@@ -1,8 +1,7 @@
 """Mutation implementations: how each kind of fault changes a tick's rows.
 
-`DEFAULT_MUTATIONS` maps each implemented mutation type to its function, ready to
-pass to `FaultEngine`. Every mutation changes only the scenario's target dataset
-and returns a new batch; the input batch is never modified.
+`DEFAULT_MUTATIONS` maps data mutation types to their fault-engine functions.
+Mutations return a new batch and leave the input untouched.
 
 - `rename_column`: the source renames a column on every row and may change its
   values with simple arithmetic (`value * 100` turns dollars into cents).
@@ -15,6 +14,8 @@ and returns a new batch; the input batch is never modified.
   `hours` ticks late, with `updated_at` moved forward by the delay and their
   original `created_at`. Every row still arrives exactly once, so the fault
   keeps releasing rows for `hours` ticks after the window ends.
+- `change_unit`: values matching the scenario's filters are multiplied.
+- `drop_partition`: matching rows disappear, along with the payments of omitted orders.
 
 Mutations that re-send or release earlier rows regenerate those ticks through
 the engine's history, so they need no state between ticks.
@@ -34,11 +35,20 @@ from datapulse_simulator.faults.engine import (
     Row,
     TickBatch,
 )
-from datapulse_simulator.faults.schema import DelaySource, DuplicateBatch, NullOut, RenameColumn
+from datapulse_simulator.faults.schema import (
+    ChangeUnit,
+    DelaySource,
+    DropPartition,
+    DuplicateBatch,
+    NullOut,
+    RenameColumn,
+)
 
 __all__ = [
     "DEFAULT_MUTATIONS",
+    "change_unit",
     "delay_source",
+    "drop_partition",
     "duplicate_batch",
     "null_out",
     "rename_column",
@@ -119,11 +129,59 @@ def delay_source(batch: TickBatch, context: MutationContext) -> MutationOutcome:
     )
 
 
+def change_unit(batch: TickBatch, context: MutationContext) -> MutationOutcome:
+    """Multiply the matching values while preserving the reported currency by default."""
+    spec = _spec(context, ChangeUnit)
+    dataset = _dataset(context)
+    rows: list[Row] = []
+    changed = 0
+    for row in batch.rows(dataset):
+        value = row.get(spec.column)
+        if value is not None and all(
+            row.get(column) == match for column, match in spec.where.items()
+        ):
+            row = {**row, spec.column: Decimal(str(value)) * spec.factor}
+            if spec.currency is not None:
+                row = {**row, "currency": spec.currency}
+            changed += 1
+        rows.append(row)
+    return MutationOutcome(
+        batch.with_rows(dataset, rows),
+        changed,
+        {
+            "column": spec.column,
+            "factor": str(spec.factor),
+            "where": spec.where,
+            "currency": spec.currency,
+        },
+    )
+
+
+def drop_partition(batch: TickBatch, context: MutationContext) -> MutationOutcome:
+    """Remove a partition and suppress payments for orders removed from this batch."""
+    spec = _spec(context, DropPartition)
+    dataset = _dataset(context)
+    kept: list[Row] = []
+    dropped: list[Row] = []
+    for row in batch.rows(dataset):
+        (dropped if row.get(spec.column) == spec.value else kept).append(row)
+    result = batch.with_rows(dataset, kept)
+    details: dict[str, Any] = {"column": spec.column, "value": spec.value}
+    if dataset == "orders" and "payments" in batch.datasets:
+        dropped_ids = {row["order_id"] for row in dropped}
+        payments = [row for row in batch.rows("payments") if row["order_id"] not in dropped_ids]
+        details["payments_dropped"] = len(batch.rows("payments")) - len(payments)
+        result = result.with_rows("payments", payments)
+    return MutationOutcome(result, len(dropped), details)
+
+
 DEFAULT_MUTATIONS: Mapping[str, Mutation] = {
     "rename_column": rename_column,
     "null_out": null_out,
     "duplicate_batch": duplicate_batch,
     "delay_source": delay_source,
+    "change_unit": change_unit,
+    "drop_partition": drop_partition,
 }
 """The mutations implemented so far, by mutation type."""
 

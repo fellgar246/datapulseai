@@ -22,8 +22,14 @@ WORKDIR /app
 
 ARG PACKAGE
 RUN test -n "$PACKAGE" || (echo "set --build-arg PACKAGE=<workspace member>" && exit 1)
+RUN if [ "$PACKAGE" = datapulse-dagster-shopflow ] || [ "$PACKAGE" = datapulse-api ]; then \
+      apt-get update && apt-get install -y --no-install-recommends git \
+        && rm -rf /var/lib/apt/lists/*; \
+    fi
 
 COPY . .
 RUN uv sync --frozen --no-dev --no-editable --package "$PACKAGE"
+RUN mkdir -p /data /app/pipelines/dbt_shopflow/target /app/pipelines/dbt_shopflow/logs \
+    && chown nobody:nogroup /data /app/pipelines/dbt_shopflow/target /app/pipelines/dbt_shopflow/logs
 
 USER nobody

@@ -63,7 +63,7 @@ def test_the_first_four_scenarios_ship_and_validate(scenarios: dict[str, Scenari
         "late_payments",
         "null_customer_fk",
     } <= set(scenarios)
-    for scenario in scenarios.values():
+    for scenario in (item for item in scenarios.values() if item.mutation.type != "alter_model"):
         assert scenario.mutation.type in DEFAULT_MUTATIONS
         assert scenario.ground_truth.affected
         assert scenario.expected.detection_kinds
