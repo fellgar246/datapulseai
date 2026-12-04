@@ -185,7 +185,7 @@ The simulated payments API (`sim-payments-api`) listens on http://127.0.0.1:8100
 
 All services listen on `127.0.0.1` only. If port 5432, 6379 or 8100 is already in use, set `DATAPULSE_POSTGRES_PORT`, `DATAPULSE_REDIS_PORT` or `DATAPULSE_SIM_API_PORT` in `.env` and update the connection URLs to match. Roles and passwords are created only when the data volume is empty; after changing them, reset the volume with `docker compose --profile core down -v`.
 
-### ShopFlow ingestion with Dagster
+### ShopFlow ingestion and transformations with Dagster
 
 With the local services running, start the Dagster UI and daemon, then publish a tick from another terminal:
 
@@ -197,11 +197,23 @@ make dagster
 uv run --frozen datapulse sim tick
 ```
 
-Open [the Dagster UI](http://127.0.0.1:3000) to inspect `raw/orders`, `raw/customers`, `raw/products` and `raw/payments`. The sensor reads the simulator clock and queues one `shopflow_raw` run per published tick. Runs share a queue with a one-run limit. Dagster stores the queue, sensor cursor and run history under `data/dagster`.
+Open [the Dagster UI](http://127.0.0.1:3000) to inspect the `raw`, `staging` and `marts` assets. The sensor reads the simulator clock and queues one `shopflow` run per published tick. Each run ingests the raw tables, then runs `dbt build` against the same DuckDB file. `shopflow_raw` is also available for manual ingestion. Runs share a queue with a one-run limit. Dagster stores the queue, sensor cursor and run history under `data/dagster`.
+
+Run `make migrate` before starting Dagster. ShopFlow registers the assets in the metadata catalog and writes each materialization's tick, outcome, duration, row count and schema hash to `pipeline_runs`. Completion events are sent through `TaskQueue` to the Redis stream `datapulse:tasks` using `DATAPULSE_REDIS_URL`. Postgres retains pending events for retry when Redis becomes available.
+
+The raw assets validate [the ShopFlow source contracts](knowledge/contracts). Set `contract_policy` in a raw dataset's `datasets.settings` JSON to `warn` (the default) or `quarantine`. Both record a failed contract check tied to the run. `warn` passes rows to the raw writer as received. `quarantine` stores rejected rows and their errors in `raw.<dataset>_quarantine` and loads the remaining rows into `raw.<dataset>`.
 
 Set `DATAPULSE_PAYMENTS_API_URL` in `.env` if the payments API uses a different address. Dagster shares `DATAPULSE_SIM_STATE_PATH`, `DATAPULSE_LANDING_DIR` and `DATAPULSE_WAREHOUSE_PATH` with the local platform. Each run reads from the current raw watermarks and consumes the changes available when its assets execute. The run's `tick` tag identifies the event that queued it. Each asset reports `rows_written` and the `schema_hash` of the last batch it wrote. The hash is empty if there are zero new rows.
 
 Tick numbers identify runs within a single simulation. When starting a fresh simulation with `datapulse sim run`, use a fresh Dagster instance, raw warehouse and landing directory to restart ingestion at tick 0.
+
+With the four raw tables populated and the Dagster queue idle, run dbt directly from the repository root:
+
+```bash
+uv run --frozen dbt build --project-dir pipelines/dbt_shopflow --profiles-dir pipelines/dbt_shopflow
+```
+
+The dbt profile defaults to the repository's `data/warehouse.duckdb`. Set `DATAPULSE_WAREHOUSE_PATH` to an absolute path when using a different warehouse with the standalone CLI. The staging views keep the latest row by source timestamp and use ingestion time to break ties. The marts report amounts in the original currency and leave totals null when a qualifying order amount is missing. `daily_revenue` uses captured payments to qualify placed orders and attributes them to the UTC date of the order.
 
 ## Development
 

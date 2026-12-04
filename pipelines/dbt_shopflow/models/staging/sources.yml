@@ -1,0 +1,31 @@
+version: 2
+
+sources:
+  - name: raw
+    schema: raw
+    description: ShopFlow source batches loaded by the raw ingestion assets.
+    tables:
+      - name: orders
+        description: Versions of ShopFlow orders extracted from the source database.
+        config:
+          meta:
+            dagster:
+              asset_key: [raw, orders]
+      - name: customers
+        description: Versions of customer records extracted from the source database.
+        config:
+          meta:
+            dagster:
+              asset_key: [raw, customers]
+      - name: products
+        description: Product catalog snapshots loaded from landing CSV files.
+        config:
+          meta:
+            dagster:
+              asset_key: [raw, products]
+      - name: payments
+        description: Versions of payment attempts extracted from the REST API.
+        config:
+          meta:
+            dagster:
+              asset_key: [raw, payments]

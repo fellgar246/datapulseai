@@ -1,21 +1,33 @@
 """Dagster entry point for ShopFlow."""
 
 from dagster import Definitions, in_process_executor
+from dagster_dbt import DbtCliResource
 
 from datapulse_dagster_shopflow import resources
+from datapulse_dagster_shopflow.assets.dbt import dbt_project, shopflow_dbt
 from datapulse_dagster_shopflow.assets.raw import RAW_ASSETS
-from datapulse_dagster_shopflow.schedules import raw_job, simulator_tick_sensor
+from datapulse_dagster_shopflow.hooks import pipeline_metadata_resource
+from datapulse_dagster_shopflow.schedules import raw_job, shopflow_job, simulator_tick_sensor
 
 defs = Definitions(
-    assets=RAW_ASSETS,
-    jobs=[raw_job],
+    assets=[*RAW_ASSETS, shopflow_dbt],
+    jobs=[raw_job, shopflow_job],
     sensors=[simulator_tick_sensor],
     resources={
         "warehouse": resources.warehouse,
         "pipeline_db": resources.pipeline_db,
+        "task_queue": resources.task_queue,
+        "pipeline_metadata": pipeline_metadata_resource(
+            {
+                ".".join(spec.key.path): spec.description
+                for assets in (*RAW_ASSETS, shopflow_dbt)
+                for spec in assets.specs
+            }
+        ),
         "payments_api_url": resources.payments_api_url,
         "landing_dir": resources.landing_dir,
         "simulator_clock": resources.simulator_clock,
+        "dbt": DbtCliResource(project_dir=dbt_project),
     },
     executor=in_process_executor,
 )

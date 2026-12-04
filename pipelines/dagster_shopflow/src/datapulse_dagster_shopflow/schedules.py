@@ -13,16 +13,24 @@ from dagster import (
     sensor,  # pyright: ignore[reportUnknownVariableType]
 )
 
+from datapulse_dagster_shopflow.assets.dbt import shopflow_dbt
 from datapulse_dagster_shopflow.assets.raw import RAW_ASSETS
+from datapulse_dagster_shopflow.hooks import PipelineMetadata
 from datapulse_simulator.clock import ClockStore
 
 raw_job = define_asset_job("shopflow_raw", selection=AssetSelection.assets(*RAW_ASSETS))
+shopflow_job = define_asset_job(
+    "shopflow", selection=AssetSelection.assets(*RAW_ASSETS, shopflow_dbt)
+)
 
 
-@sensor(job=raw_job, default_status=DefaultSensorStatus.RUNNING)
+@sensor(job=shopflow_job, default_status=DefaultSensorStatus.RUNNING)
 def simulator_tick_sensor(
-    context: SensorEvaluationContext, simulator_clock: ResourceParam[ClockStore]
+    context: SensorEvaluationContext,
+    simulator_clock: ResourceParam[ClockStore],
+    pipeline_metadata: ResourceParam[PipelineMetadata],
 ) -> SensorResult:
+    pipeline_metadata.publish_pending()
     try:
         state = simulator_clock.load()
     except duckdb.IOException as exc:

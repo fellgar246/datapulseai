@@ -1,6 +1,7 @@
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from unittest.mock import Mock
 
 import httpx
 import pytest
@@ -9,11 +10,19 @@ from sqlalchemy import Engine, create_engine
 
 from datapulse_core.warehouse.duckdb import DuckDBWarehouse
 from datapulse_dagster_shopflow.assets.raw import RAW_ASSETS, payments, products
+from datapulse_dagster_shopflow.hooks import PipelineMetadata
 
 pytestmark = pytest.mark.unit
 
 INITIAL = datetime(2026, 1, 5, 1, tzinfo=UTC)
 LATER = INITIAL + timedelta(hours=1)
+
+
+@pytest.fixture
+def metadata_store() -> Mock:
+    metadata = Mock(spec=PipelineMetadata)
+    metadata.contract_policy.return_value = "warn"
+    return metadata
 
 
 @pytest.fixture
@@ -45,7 +54,9 @@ def _metadata(result: ExecuteInProcessResult) -> dict[str, tuple[object, object]
     }
 
 
-def test_materialize_raw_assets_incrementally(tmp_path: Path, pipeline_db: Engine) -> None:
+def test_materialize_raw_assets_incrementally(
+    tmp_path: Path, pipeline_db: Engine, metadata_store: Mock
+) -> None:
     warehouse_path = tmp_path / "warehouse.duckdb"
     landing_products = tmp_path / "products"
     landing_products.mkdir()
@@ -80,6 +91,7 @@ def test_materialize_raw_assets_incrementally(tmp_path: Path, pipeline_db: Engin
             "pipeline_db": pipeline_db,
             "landing_dir": tmp_path,
             "payments_api_url": client,
+            "pipeline_metadata": metadata_store,
         }
         first_run = materialize(RAW_ASSETS, resources=resources)
         assert first_run.success
@@ -112,7 +124,9 @@ def test_materialize_raw_assets_incrementally(tmp_path: Path, pipeline_db: Engin
             assert warehouse.query(f"select id from raw.{table} order by id").rows == ((1,), (2,))
 
 
-def test_failed_payment_page_does_not_advance_watermark(tmp_path: Path) -> None:
+def test_failed_payment_page_does_not_advance_watermark(
+    tmp_path: Path, metadata_store: Mock
+) -> None:
     warehouse_path = tmp_path / "warehouse.duckdb"
     fail_second_page = True
 
@@ -141,6 +155,7 @@ def test_failed_payment_page_does_not_advance_watermark(tmp_path: Path) -> None:
         resources = {
             "warehouse": lambda: DuckDBWarehouse(warehouse_path),
             "payments_api_url": client,
+            "pipeline_metadata": metadata_store,
         }
         failed_run = materialize([payments], resources=resources, raise_on_error=False)
         assert not failed_run.success
@@ -154,7 +169,7 @@ def test_failed_payment_page_does_not_advance_watermark(tmp_path: Path) -> None:
 
 
 def test_products_can_replay_a_file_after_its_marker_write_fails(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, metadata_store: Mock
 ) -> None:
     warehouse_path = tmp_path / "warehouse.duckdb"
     landing_products = tmp_path / "products"
@@ -162,7 +177,11 @@ def test_products_can_replay_a_file_after_its_marker_write_fails(
     (landing_products / "products.csv").write_text(
         f"id,created_at,updated_at\n1,{INITIAL.isoformat()},{INITIAL.isoformat()}\n"
     )
-    resources = {"warehouse": lambda: DuckDBWarehouse(warehouse_path), "landing_dir": tmp_path}
+    resources = {
+        "warehouse": lambda: DuckDBWarehouse(warehouse_path),
+        "landing_dir": tmp_path,
+        "pipeline_metadata": metadata_store,
+    }
 
     def cannot_mark(*args: object) -> None:
         raise OSError("marker write failed")

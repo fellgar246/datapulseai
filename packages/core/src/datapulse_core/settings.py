@@ -93,6 +93,9 @@ class ShopFlowSettings(_DataPulseSettings):
     warehouse_path: Path = Path("./data/warehouse.duckdb")
     """DuckDB database file; used when `warehouse_kind` is `duckdb`."""
 
+    redis_url: RedisDsn = RedisDsn("redis://127.0.0.1:6379/0")
+    """Redis instance that backs the task queue."""
+
 
 class Settings(ShopFlowSettings):
     """Validated DataPulse configuration. Instances are immutable."""
@@ -110,8 +113,7 @@ class Settings(ShopFlowSettings):
     db_simulator_url: SecretStr | None = None
     """Connection URL of the simulator role (`datapulse_simulator`); only the simulator needs it."""
 
-    redis_url: RedisDsn
-    """Redis instance that backs the task queue."""
+    redis_url: RedisDsn = Field()
 
     jwt_secret: SecretStr
     """Key used to sign API access tokens."""

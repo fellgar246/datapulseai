@@ -1,5 +1,6 @@
 """Transactional loading of source batches into the DuckDB raw layer."""
 
+import json
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, time
@@ -8,6 +9,7 @@ from typing import Any
 from datapulse_core.errors import InvalidInputError, NotFoundError
 from datapulse_core.interfaces import RecordBatch, TableRef, TransactionalWarehouse, Warehouse
 from datapulse_core.schema import schema_hash
+from datapulse_ingestion.contracts.validation import ContractReport, RejectedRecord
 from datapulse_ingestion.sources._common import Now, utc_now
 
 __all__ = ["RawWriteResult", "RawWriter"]
@@ -40,7 +42,13 @@ class RawWriter:
         """Replace the rows of `batch.batch_id` with this batch and return the count inserted."""
         return self.write_batches(dataset, (batch,)).rows_written
 
-    def write_batches(self, dataset: str, batches: Iterable[RecordBatch]) -> RawWriteResult:
+    def write_batches(
+        self,
+        dataset: str,
+        batches: Iterable[RecordBatch],
+        *,
+        contract: ContractReport | None = None,
+    ) -> RawWriteResult:
         """Replace batches atomically, reporting the count and the last nonempty batch's hash.
 
         Use this to load all pages of an incremental extraction together. If a page fails,
@@ -53,6 +61,12 @@ class RawWriter:
             columns = _columns(session, table)
             schema, target = _location(session, table)
             for batch in batches:
+                if contract is not None:
+                    batch, rejected = contract.validate(batch)
+                    if rejected:
+                        _write_quarantine(
+                            session, _quarantine_table(table), batch, contract.run_id, rejected
+                        )
                 if columns:
                     session.execute(
                         f"delete from {target} where _batch_id = $batch_id",
@@ -64,17 +78,33 @@ class RawWriter:
         return RawWriteResult(rows_written, digest)
 
     def watermark(self, dataset: str, source: str | None = None) -> datetime | None:
-        """Return the greatest `updated_at` in raw, optionally scoped to one source."""
+        """Return the latest timestamp loaded or quarantined for the source."""
         table = _raw_table(dataset)
-        if "updated_at" not in _columns(self._warehouse, table):
+        latest = max(
+            (
+                cursor
+                for relation in (table, _quarantine_table(table))
+                if (cursor := _watermark(self._warehouse, relation, source)) is not None
+            ),
+            default=None,
+        )
+        return latest.astimezone(UTC) if latest is not None else None
+
+    def latest_schema_hash(self, dataset: str, source: str) -> str | None:
+        """Return the last batch hash when a run has no new rows to describe."""
+        table = _raw_table(dataset)
+        if "_schema_hash" not in _columns(self._warehouse, table):
             return None
         _, target = _location(self._warehouse, table)
-        result = self._warehouse.query(
-            f"select max(updated_at) from {target} where $source is null or _source = $source",
+        rows = self._warehouse.query(
+            f"""
+            select _schema_hash from {target} where _source = $source
+            order by _ingested_at desc, _batch_id desc limit 1
+            """,
             {"source": source},
-        )
-        latest: datetime | None = result.rows[0][0]
-        return latest.astimezone(UTC) if latest is not None else None
+        ).rows
+        digest: str | None = rows[0][0] if rows else None
+        return digest
 
     def replace_partition(
         self, dataset: str, day: date, batches: Iterable[RecordBatch], *, country: str | None = None
@@ -115,6 +145,59 @@ def _raw_table(dataset: str) -> TableRef:
         return TableRef("raw", dataset.lower())
     except ValueError as exc:
         raise InvalidInputError(str(exc), context={"dataset": dataset}) from None
+
+
+def _quarantine_table(table: TableRef) -> TableRef:
+    return TableRef(table.schema, f"{table.name}_quarantine")
+
+
+def _watermark(warehouse: Warehouse, table: TableRef, source: str | None) -> datetime | None:
+    if "updated_at" not in _columns(warehouse, table):
+        return None
+    _, target = _location(warehouse, table)
+    latest: datetime | None = warehouse.query(
+        f"select max(updated_at) from {target} where $source is null or _source = $source",
+        {"source": source},
+    ).rows[0][0]
+    return latest
+
+
+def _write_quarantine(
+    session: Warehouse,
+    table: TableRef,
+    batch: RecordBatch,
+    run_id: str,
+    rejected: list[RejectedRecord],
+) -> None:
+    schema, target = _location(session, table)
+    session.execute(f"create schema if not exists {schema}")
+    session.execute(
+        f"""
+        create table if not exists {target} (
+            _source varchar, _batch_id varchar, row_number bigint, external_run_id varchar,
+            updated_at timestamptz, record json, error json,
+            primary key (_source, _batch_id, row_number)
+        )
+        """
+    )
+    session.execute(
+        f"""
+        insert into {target}
+        select $source, $batch_id, unnest($row_numbers), $run_id,
+               try_cast(unnest($updated_at) as timestamptz),
+               cast(unnest($records) as json), cast(unnest($errors) as json)
+        on conflict do nothing
+        """,
+        {
+            "source": batch.source,
+            "batch_id": batch.batch_id,
+            "run_id": run_id,
+            "row_numbers": [item.row_number for item in rejected],
+            "updated_at": [str(item.record.get("updated_at") or "") for item in rejected],
+            "records": [json.dumps(dict(item.record), default=str) for item in rejected],
+            "errors": [json.dumps(item.errors) for item in rejected],
+        },
+    )
 
 
 def _quote(name: str) -> str:

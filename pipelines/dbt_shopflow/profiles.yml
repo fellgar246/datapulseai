@@ -1,0 +1,9 @@
+shopflow:
+  target: local
+  outputs:
+    local:
+      type: duckdb
+      path: "{{ var('warehouse_path', env_var('DATAPULSE_WAREHOUSE_PATH', '../../data/warehouse.duckdb')) }}"
+      threads: 1
+      settings:
+        TimeZone: UTC

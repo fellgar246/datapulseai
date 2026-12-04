@@ -9,7 +9,8 @@ from sqlalchemy import Engine
 
 from datapulse_core.db.session import create_db_engine
 from datapulse_core.errors import ConfigurationError
-from datapulse_core.interfaces import TransactionalWarehouse
+from datapulse_core.interfaces import TaskQueue, TransactionalWarehouse
+from datapulse_core.queue.redis import RedisTaskQueue
 from datapulse_core.settings import load_shopflow_settings
 from datapulse_core.warehouse.duckdb import DuckDBWarehouse
 from datapulse_simulator.clock import DuckDBClockStore
@@ -35,6 +36,11 @@ def pipeline_db() -> Iterator[Engine]:
         yield engine
     finally:
         engine.dispose()
+
+
+@resource
+def task_queue() -> TaskQueue:
+    return RedisTaskQueue(str(load_shopflow_settings().redis_url))
 
 
 @resource

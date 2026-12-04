@@ -1,0 +1,157 @@
+version: 2
+
+models:
+  - name: stg_orders
+    description: Latest source version of each order, with amounts in the reported currency.
+    columns:
+      - name: order_id
+        description: ShopFlow order identifier.
+        data_tests: [unique, not_null]
+      - name: customer_id
+        description: Customer who placed the order. Upstream nulls are preserved.
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('stg_customers')
+                field: customer_id
+      - name: product_id
+        description: Catalog item purchased in this single-item order.
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('stg_products')
+                field: product_id
+      - name: quantity
+        description: Number of units ordered.
+        data_tests: [not_null]
+      - name: amount
+        description: Total source order amount in the reported currency. Upstream nulls are preserved.
+      - name: currency
+        description: ISO 4217 currency code reported by the order source.
+        data_tests: [not_null]
+      - name: country
+        description: ShopFlow market recorded on the order.
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [US, MX, BR, GB, DE, ES]
+      - name: channel
+        description: Sales channel through which the order was placed.
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [web, mobile_app, marketplace]
+      - name: status
+        description: Order lifecycle status from the source.
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [placed, cancelled]
+      - name: created_at
+        description: Instant when the order was created.
+        data_tests: [not_null]
+      - name: updated_at
+        description: Source timestamp of the selected order version.
+        data_tests: [not_null]
+
+  - name: stg_customers
+    description: Latest source record for each registered ShopFlow customer.
+    columns:
+      - name: customer_id
+        description: ShopFlow customer identifier.
+        data_tests: [unique, not_null]
+      - name: full_name
+        description: Customer name as supplied at registration.
+      - name: email
+        description: Customer email address.
+      - name: phone
+        description: Customer phone number as text.
+      - name: country
+        description: ShopFlow market recorded on the customer profile.
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [US, MX, BR, GB, DE, ES]
+      - name: city
+        description: City recorded on the customer profile.
+      - name: created_at
+        description: Instant when the customer account was created.
+        data_tests: [not_null]
+      - name: updated_at
+        description: Source timestamp of the selected customer version.
+        data_tests: [not_null]
+
+  - name: stg_products
+    description: Latest catalog row per product with the CSV fields converted to their declared types.
+    columns:
+      - name: product_id
+        description: ShopFlow product identifier.
+        data_tests: [unique, not_null]
+      - name: sku
+        description: Stock-keeping code for the product.
+        data_tests: [not_null]
+      - name: name
+        description: Catalog display name.
+      - name: category
+        description: Merchandise category from the catalog.
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [electronics, home, apparel, beauty, sports, books]
+      - name: price
+        description: Catalog unit price in USD as a decimal amount.
+      - name: is_active
+        description: Boolean indicating whether the product is active in the catalog.
+        data_tests: [not_null]
+      - name: created_at
+        description: Instant when the product was created.
+        data_tests: [not_null]
+      - name: updated_at
+        description: Source timestamp of the selected product version.
+        data_tests: [not_null]
+
+  - name: stg_payments
+    description: Latest source version of each payment attempt reported by the payments API.
+    columns:
+      - name: payment_id
+        description: Identifier of the payment attempt at the provider.
+        data_tests: [unique, not_null]
+      - name: order_id
+        description: ShopFlow order to which the payment attempt belongs.
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('stg_orders')
+                field: order_id
+      - name: amount
+        description: Amount reported by the provider in the payment currency.
+      - name: currency
+        description: ISO 4217 currency code reported by the payments API.
+        data_tests: [not_null]
+      - name: method
+        description: Instrument used to attempt the payment.
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [card, paypal, bank_transfer, gift_card]
+      - name: status
+        description: Outcome of the payment attempt.
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [captured, failed]
+      - name: created_at
+        description: Instant when the payment attempt was created.
+        data_tests: [not_null]
+      - name: updated_at
+        description: Source timestamp of the selected payment version.
+        data_tests: [not_null]

@@ -182,6 +182,9 @@ class PipelineRun(UUIDPrimaryKeyMixin, TimestampedMixin, Base):
         one_of("status", ("started", "succeeded", "failed")),
         UniqueConstraint("external_run_id", "asset_key"),
         Index(None, "dataset_id", "started_at"),
+        Index(
+            "ix_pipeline_runs_pending_completion", "id", postgresql_where=text("completion_pending")
+        ),
     )
 
     dataset_id: Mapped[uuid.UUID] = mapped_column(_fk("datasets.id"))
@@ -193,8 +196,10 @@ class PipelineRun(UUIDPrimaryKeyMixin, TimestampedMixin, Base):
     status: Mapped[str] = mapped_column(Text)
     started_at: Mapped[datetime]
     finished_at: Mapped[datetime | None]
+    duration_ms: Mapped[float | None]
     row_count: Mapped[int | None] = mapped_column(BigInteger)
     schema_hash: Mapped[str | None] = mapped_column(Text)
+    completion_pending: Mapped[bool] = mapped_column(server_default=text("false"))
     details: Mapped[dict[str, Any]] = mapped_column(server_default=text("'{}'::jsonb"))
 
 
@@ -226,7 +231,7 @@ class QualityRule(UUIDPrimaryKeyMixin, TimestampedMixin, Base):
         UniqueConstraint("rule_key", "version"),
         one_of("rule_type", literal_values(RuleType)),
         one_of("severity", SEVERITIES),
-        one_of("origin", ("yaml", "dbt", "suggested")),
+        one_of("origin", ("yaml", "dbt", "suggested", "contract")),
         CheckConstraint("version > 0", name="positive_version"),
     )
 

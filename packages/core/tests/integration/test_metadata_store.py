@@ -58,9 +58,9 @@ EXPECTED: dict[str, dict[str, set[str]]] = {
         "check_results": {"SELECT", "INSERT"},
         "lineage_nodes": RW,
         "lineage_edges": RW,
-        "datasets": R,
+        "datasets": {"SELECT", "INSERT"},
         "dataset_columns": R,
-        "quality_rules": R,
+        "quality_rules": {"SELECT", "INSERT"},
     },
 }
 

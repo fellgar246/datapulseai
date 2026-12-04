@@ -11,3 +11,6 @@
 **/__pycache__
 **/.pytest_cache
 **/tests
+**/target
+**/dbt_packages
+**/logs

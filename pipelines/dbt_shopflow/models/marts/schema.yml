@@ -1,0 +1,78 @@
+version: 2
+
+models:
+  - name: daily_revenue
+    description: Revenue from placed orders with a captured payment, by UTC date, country and order currency.
+    data_tests:
+      - unique:
+          name: daily_revenue_grain_is_unique
+          arguments:
+            column_name: row(date, country, currency)
+    columns:
+      - name: date
+        description: UTC calendar date when the order was created.
+        data_tests: [not_null]
+      - name: country
+        description: ShopFlow market recorded on the qualifying orders.
+        data_tests: [not_null]
+      - name: currency
+        description: Currency reported by the qualifying orders.
+        data_tests: [not_null]
+      - name: order_count
+        description: Count of qualifying orders, with each order counted once.
+        data_tests: [not_null]
+      - name: revenue
+        description: Sum of order amounts in the reported currency. Null if any qualifying amount is missing.
+
+  - name: customer_ltv
+    description: Lifetime value of placed orders per known customer and order currency.
+    data_tests:
+      - unique:
+          name: customer_ltv_grain_is_unique
+          arguments:
+            column_name: row(customer_id, currency)
+    columns:
+      - name: customer_id
+        description: ShopFlow customer identifier.
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('stg_customers')
+                field: customer_id
+      - name: currency
+        description: Currency reported by the customer's qualifying orders.
+        data_tests: [not_null]
+      - name: order_count
+        description: Number of placed orders attributed to the customer in this currency.
+        data_tests: [not_null]
+      - name: lifetime_value
+        description: Sum of attributed order amounts. Null if any qualifying amount is missing.
+
+  - name: product_performance
+    description: Units and revenue from placed orders per catalog product and order currency.
+    data_tests:
+      - unique:
+          name: product_performance_grain_is_unique
+          arguments:
+            column_name: row(product_id, currency)
+    columns:
+      - name: product_id
+        description: ShopFlow product identifier.
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('stg_products')
+                field: product_id
+      - name: currency
+        description: Currency reported by the qualifying orders for the product.
+        data_tests: [not_null]
+      - name: order_count
+        description: Number of placed orders for the product in this currency.
+        data_tests: [not_null]
+      - name: units_sold
+        description: Sum of units ordered for the product in this currency.
+        data_tests: [not_null]
+      - name: revenue
+        description: Sum of order amounts in the reported currency. Null if any qualifying amount is missing.

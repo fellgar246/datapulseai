@@ -80,7 +80,7 @@ Each component connects with its own role and only gets the privileges it needs:
 | `datapulse_api` | Read and write all metadata; `audit_log` is insert-only |
 | `datapulse_agent` | Read-only access to the catalog, lineage, runs, profiles, quality, anomalies, incidents and knowledge base; no access to users, the audit log, approvals or plans. Sessions are read-only. |
 | `datapulse_executor` | Update remediation plans, read approvals, rules and datasets, append to the audit log |
-| `datapulse_pipeline` | Write pipeline runs, profiles, check results and lineage; read datasets, columns and rules; read the ShopFlow source schema `shopflow_src` |
+| `datapulse_pipeline` | Write pipeline runs, profiles, check results and lineage, register datasets and rules, and read the catalog and ShopFlow source schema `shopflow_src` |
 | `datapulse_simulator` | Owns `shopflow_src`, the ShopFlow source tables, and `shopflow_api`, the store behind the payments API (no other role can see it); no access to the metadata |
 
 ```python

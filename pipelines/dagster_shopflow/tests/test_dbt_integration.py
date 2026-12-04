@@ -1,0 +1,160 @@
+"""Run the full ShopFlow job against the sources published by the simulator."""
+
+from dataclasses import replace
+from datetime import UTC, datetime
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from datapulse_core.db.tables import CheckResult, Dataset, PipelineRun, QualityRule
+from datapulse_core.testing import InlineTaskQueue
+from datapulse_core.testing.postgres import Database
+from datapulse_core.warehouse.duckdb import DuckDBWarehouse
+from datapulse_dagster_shopflow.definitions import defs
+from datapulse_simulator.runner import Simulator, SimulatorSettings, SourcePublisher
+from datapulse_simulator.sinks import PostgresPaymentStore, PostgresSink, create_app
+
+SCENARIOS = Path(__file__).resolve().parents[3] / "evals" / "scenarios"
+
+
+@pytest.mark.integration
+def test_simulator_raw_and_dbt_build(
+    migrated: Database, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    warehouse_path = tmp_path / "warehouse.duckdb"
+    monkeypatch.setenv("DATAPULSE_WAREHOUSE_PATH", str(warehouse_path))
+    monkeypatch.setenv("DATAPULSE_WAREHOUSE_KIND", "duckdb")
+    monkeypatch.setenv("DATAPULSE_DB_PIPELINE_URL", migrated.url_for("datapulse_pipeline"))
+    settings = SimulatorSettings(
+        state_path=tmp_path / "sim.duckdb",
+        landing_dir=tmp_path / "landing",
+        scenarios_dir=SCENARIOS,
+        start=datetime(2026, 1, 5, tzinfo=UTC),
+        customers=50,
+        products=12,
+    )
+    job = defs.resolve_job_def("shopflow")
+    simulator_engine = migrated.engine_for("datapulse_simulator")
+    pipeline_engine = migrated.engine_for("datapulse_pipeline")
+    queue = InlineTaskQueue(require_handlers=False)
+    sink = PostgresSink(simulator_engine)
+    payments = PostgresPaymentStore(simulator_engine)
+    simulator = Simulator(settings, publisher=SourcePublisher(sink, payments, settings.landing_dir))
+
+    try:
+        payments.create_tables()
+        simulator.run(seed=4, ticks=3)
+        captured = next(
+            payment
+            for payment in payments.page(since=None, after=None, limit=100)
+            if payment.status == "captured"
+        )
+        payments.publish([replace(captured, payment_id=f"{captured.payment_id}-retry")])
+
+        with TestClient(create_app(payments)) as client:
+            resources = {
+                "pipeline_db": pipeline_engine,
+                "payments_api_url": client,
+                "landing_dir": settings.landing_dir,
+                "task_queue": queue,
+            }
+            result = job.execute_in_process(resources=resources, tags={"tick": "2"})
+            assert result.success
+            keys = [
+                event.step_materialization_data.materialization.asset_key.path[0]
+                for event in result.get_asset_materialization_events()
+            ]
+            assert keys[:4] == ["raw"] * 4
+            assert keys.count("staging") == 4
+            assert keys.count("marts") == 3
+            with DuckDBWarehouse(warehouse_path, read_only=True) as warehouse:
+                assert warehouse.query("select count(*) from staging.stg_products").rows == ((12,),)
+                assert warehouse.query(
+                    "select distinct typeof(price), typeof(is_active) from staging.stg_products"
+                ).rows == (("DECIMAL(18,2)", "BOOLEAN"),)
+                assert (
+                    warehouse.query(
+                        "select sum(order_count), sum(revenue) from marts.daily_revenue"
+                    ).rows
+                    == warehouse.query(
+                        "select count(*), sum(amount) from staging.stg_orders "
+                        "where status = 'placed'"
+                    ).rows
+                )
+
+            simulator.activate("schema_drift_amount", start_tick=3)
+            simulator.tick()
+            # An older raw replay with a later ingest time must not win over the source version.
+            with DuckDBWarehouse(warehouse_path) as warehouse:
+                warehouse.execute(
+                    """
+                    insert into raw.orders by name
+                    select * replace (
+                        updated_at - interval '1 hour' as updated_at,
+                        current_timestamp as _ingested_at,
+                        'replayed-order' as _batch_id,
+                        999999 as amount
+                    ) from raw.orders where order_id = $order_id
+                    """,
+                    {"order_id": captured.order_id},
+                )
+            drifted_run = job.execute_in_process(resources=resources, tags={"tick": "3"})
+            assert drifted_run.success
+
+        with DuckDBWarehouse(warehouse_path, read_only=True) as warehouse:
+            orders, known_amounts = warehouse.query(
+                "select count(*), count(amount) from staging.stg_orders where order_id >= 3000000"
+            ).rows[0]
+            assert orders > 0
+            assert known_amounts == 0
+            assert (
+                warehouse.query(
+                    "select count(*) from marts.daily_revenue where revenue is null"
+                ).rows[0][0]
+                > 0
+            )
+            assert warehouse.query(
+                "select amount from staging.stg_orders where order_id = $order_id",
+                {"order_id": captured.order_id},
+            ).rows == ((captured.amount,),)
+
+        with Session(pipeline_engine) as session:
+            first_runs = session.execute(
+                select(PipelineRun, Dataset.node_id)
+                .join(Dataset)
+                .where(PipelineRun.external_run_id == result.run_id)
+            ).all()
+            assert len(first_runs) == 11
+            assert {name.split(".")[0] for _, name in first_runs} == {"raw", "staging", "marts"}
+            assert all(
+                run.tick == 2
+                and run.status == "succeeded"
+                and run.duration_ms is not None
+                and run.duration_ms >= 0
+                and run.row_count
+                and run.schema_hash
+                for run, _ in first_runs
+            )
+            check, rule = session.execute(
+                select(CheckResult, QualityRule)
+                .join(QualityRule)
+                .join(PipelineRun, PipelineRun.id == CheckResult.pipeline_run_id)
+                .where(
+                    PipelineRun.external_run_id == drifted_run.run_id,
+                    CheckResult.status == "failed",
+                )
+            ).one()
+            assert rule.rule_key == "raw.orders.contract"
+            assert check.observed_value is not None
+            assert check.observed_value > 0
+            assert check.failing_rows[0]["errors"] == [{"field": "amount", "code": "decimal_type"}]
+        assert len(queue.enqueued) == 22
+        assert {task.name for task in queue.enqueued} == {"pipeline_run.completed"}
+    finally:
+        sink.reset()
+        payments.reset()
+        simulator_engine.dispose()
+        pipeline_engine.dispose()

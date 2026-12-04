@@ -1,11 +1,13 @@
 from datetime import UTC, datetime
 from pathlib import Path
 from shutil import copyfile
+from unittest.mock import Mock
 
 import pytest
 from dagster import AssetKey, DagsterInstance, Definitions, build_sensor_context
 
 from datapulse_dagster_shopflow.definitions import defs
+from datapulse_dagster_shopflow.hooks import PipelineMetadata
 from datapulse_dagster_shopflow.schedules import simulator_tick_sensor
 from datapulse_simulator.clock import ClockState, DuckDBClockStore, InMemoryClockStore
 
@@ -16,10 +18,28 @@ START = datetime(2026, 1, 5, tzinfo=UTC)
 
 def test_definitions_load() -> None:
     Definitions.validate_loadable(defs)
-    assert {spec.key for spec in defs.resolve_all_asset_specs()} == {
-        AssetKey(["raw", name]) for name in ("orders", "customers", "products", "payments")
+    specs = {
+        spec.key.to_user_string(): {dep.asset_key for dep in spec.deps}
+        for spec in defs.resolve_all_asset_specs()
+    }
+    for dataset in ("orders", "customers", "products", "payments"):
+        assert specs[f"raw/{dataset}"] == set()
+        assert specs[f"staging/stg_{dataset}"] == {AssetKey(["raw", dataset])}
+    assert specs["marts/daily_revenue"] == {
+        AssetKey(["staging", "stg_orders"]),
+        AssetKey(["staging", "stg_payments"]),
+    }
+    assert specs["marts/customer_ltv"] == {
+        AssetKey(["staging", "stg_customers"]),
+        AssetKey(["staging", "stg_orders"]),
+    }
+    assert specs["marts/product_performance"] == {
+        AssetKey(["staging", "stg_products"]),
+        AssetKey(["staging", "stg_orders"]),
     }
     assert defs.resolve_job_def("shopflow_raw").executor_def.name == "in_process"
+    assert defs.resolve_job_def("shopflow").executor_def.name == "in_process"
+    assert simulator_tick_sensor.job_name == "shopflow"
 
 
 def test_instance_limits_concurrent_runs(tmp_path: Path) -> None:
@@ -33,7 +53,7 @@ def test_instance_limits_concurrent_runs(tmp_path: Path) -> None:
 
 def test_sensor_queues_every_completed_tick_and_persists_a_cursor(tmp_path: Path) -> None:
     clock = DuckDBClockStore(tmp_path / "sim.duckdb")
-    resources = {"simulator_clock": clock}
+    resources = {"simulator_clock": clock, "pipeline_metadata": Mock(spec=PipelineMetadata)}
     with build_sensor_context(resources=resources) as context:
         before_start = simulator_tick_sensor.evaluate_tick(context)
     assert before_start.skip_message
@@ -71,7 +91,8 @@ def test_sensor_queues_every_completed_tick_and_persists_a_cursor(tmp_path: Path
 
 def test_sensor_skips_a_clock_with_no_completed_ticks() -> None:
     clock = InMemoryClockStore(ClockState(seed=42, start=START))
-    with build_sensor_context(resources={"simulator_clock": clock}) as context:
+    resources = {"simulator_clock": clock, "pipeline_metadata": Mock(spec=PipelineMetadata)}
+    with build_sensor_context(resources=resources) as context:
         result = simulator_tick_sensor.evaluate_tick(context)
     assert result.skip_message
     assert not result.run_requests
