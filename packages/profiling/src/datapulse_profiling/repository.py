@@ -75,11 +75,16 @@ class ProfileRepository:
         """Stage one profile for a completed run locked by the caller."""
         if run.finished_at is None:
             raise ValueError("a profile requires a finished run")
-        values: list[tuple[str | None, str, float | None]] = [
-            (None, "row_count", profile.row_count),
-            (None, "freshness_lag_seconds", profile.freshness_lag_seconds),
+        values: list[tuple[str | None, str, float | None, str | None]] = [
+            (None, "row_count", profile.row_count, None),
+            (None, "freshness_lag_seconds", profile.freshness_lag_seconds, None),
         ]
-        values.extend((item.column, item.metric, item.value) for item in profile.column_metrics)
+        values.extend(
+            (item.column, item.metric, item.value, None) for item in profile.column_metrics
+        )
+        values.extend(
+            (None, "row_count", item.row_count, item.segment) for item in profile.segment_volumes
+        )
         self._session.add_all(
             Profile(
                 pipeline_run_id=run.id,
@@ -88,14 +93,21 @@ class ProfileRepository:
                 column_name=column,
                 metric=metric,
                 value=value,
+                segment=segment,
             )
-            for column, metric, value in values
+            for column, metric, value, segment in values
         )
 
     def series(
-        self, dataset: str, column: str | None, metric: str, window: SeriesWindow
+        self,
+        dataset: str,
+        column: str | None,
+        metric: str,
+        window: SeriesWindow,
+        *,
+        segment: str | None = None,
     ) -> list[ProfilePoint]:
-        """Return unsegmented points in `[start, end)`, using None for open bounds."""
+        """Return points in `[start, end)` for a segment or, by default, the full table."""
         start, end = window
         statement = (
             select(Profile.measured_at, PipelineRun.tick, Profile.value, Profile.pipeline_run_id)
@@ -105,7 +117,7 @@ class ProfileRepository:
                 Dataset.node_id == dataset,
                 Profile.column_name == column,
                 Profile.metric == metric,
-                Profile.segment.is_(None),
+                Profile.segment == segment,
             )
             .order_by(Profile.measured_at, Profile.pipeline_run_id)
         )

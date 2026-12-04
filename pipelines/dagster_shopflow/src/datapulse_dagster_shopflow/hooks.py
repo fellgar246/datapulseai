@@ -23,6 +23,7 @@ from datapulse_ingestion.contracts import ContractPolicy
 from datapulse_ingestion.contracts.validation import ContractReport
 from datapulse_profiling.profiler import TableProfile, profile_table
 from datapulse_profiling.repository import ProfileRepository
+from datapulse_profiling.segments import configured_dimensions
 
 _logger = get_logger(__name__)
 PROFILE_AS_OF_TAG = "profile_as_of"
@@ -85,8 +86,8 @@ class PipelineMetadata:
 
     def complete(self, outcome: Materialization, contract: ContractReport | None = None) -> UUID:
         with session_scope(self._sessions) as session:
-            dataset_id = session.scalars(
-                select(Dataset.id).where(Dataset.node_id == outcome.dataset)
+            dataset_id, settings = session.execute(
+                select(Dataset.id, Dataset.settings).where(Dataset.node_id == outcome.dataset)
             ).one()
             if outcome.status == "succeeded":
                 # Serialize observations of the same dataset through their commit.
@@ -124,12 +125,16 @@ class PipelineMetadata:
             if contract is not None and contract.invalid_rows:
                 _record_contract_failure(session, dataset_id, run.id, outcome.dataset, contract)
             if outcome.status == "succeeded":
-                self._profile_completed(session, run, outcome)
+                self._profile_completed(session, run, outcome, settings)
         self.publish_pending()
         return run.id
 
     def _profile_completed(
-        self, session: Session, run: PipelineRun, outcome: Materialization
+        self,
+        session: Session,
+        run: PipelineRun,
+        outcome: Materialization,
+        settings: Mapping[str, object],
     ) -> None:
         # The run upsert locks this ID until both the outcome and its profile commit.
         repository = ProfileRepository(session)
@@ -147,7 +152,11 @@ class PipelineMetadata:
                 profile = TableProfile(0, None)
             else:
                 profile = profile_table(
-                    warehouse, table, columns, as_of=outcome.profile_as_of or outcome.finished_at
+                    warehouse,
+                    table,
+                    columns,
+                    as_of=outcome.profile_as_of or outcome.finished_at,
+                    segment_dimensions=configured_dimensions(settings, outcome.dataset),
                 )
                 if outcome.row_count is None:
                     run.row_count = profile.row_count

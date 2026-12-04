@@ -9,6 +9,7 @@ to Redis. A repeated completion for the same run ID keeps the original profile.
 | Scope | Metrics |
 | --- | --- |
 | Table | `row_count`, `freshness_lag_seconds` |
+| Segment | `row_count` per observed dimension value |
 | Every column | `null_pct` (0–100), `distinct_count` (non-null values) |
 | Numeric columns | `min`, `max`, `mean`, `p50`, `p95` |
 
@@ -25,6 +26,22 @@ session and call `series(dataset, column, metric, (start, end))`. Use `None` as 
 column for table-level metrics. Either time bound may be `None`. The start is
 inclusive and the end is exclusive. Points are ordered by measurement time and
 carry the value, pipeline run ID, and simulator tick when available.
+
+## Segment volume
+
+Set `segment_dimensions` in a dataset's `settings` JSON object to select the
+columns used for segment counts. For example, `{"segment_dimensions": ["region"]}`
+tracks `region`. The default dimensions are `country` and `channel`. An empty
+list disables segment counts. The profiler uses the configured columns that are
+present in the table and aggregates each dimension independently in the same
+query as the whole-table metrics.
+
+Each observed value gets a `row_count` with a segment key such as `country=MX`.
+The profile records SQL nulls under a key such as `country=<null>` and URL-encodes
+literal dimension names and values so keys remain distinct. Use
+`segment_key(dimension, value)` from `datapulse_profiling.segments` to build a key
+and pass it as `segment` to `series(dataset, None, "row_count", window)`.
+The returned history includes the runs in which that segment was observed.
 
 ## Schema history
 

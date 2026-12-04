@@ -171,6 +171,7 @@ def test_simulator_raw_and_dbt_build(
                     PipelineRun.external_run_id == result.run_id,
                     Profile.column_name.is_(None),
                     Profile.metric == "row_count",
+                    Profile.segment.is_(None),
                 )
             ).all()
             assert set(profiled_runs) == {run.id for run, _ in first_runs}

@@ -3,7 +3,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from datapulse_core.db.tables import Dataset, PipelineRun, Profile
@@ -196,4 +196,82 @@ def test_missing_materialization_rolls_back_before_publishing(
             )
         assert not queue.enqueued
     finally:
+        engine.dispose()
+
+
+def test_completion_persists_segment_series_and_honors_dataset_dimensions(
+    migrated: Database, tmp_path: Path
+) -> None:
+    path = tmp_path / "warehouse.duckdb"
+    engine = migrated.engine_for("datapulse_pipeline")
+    api_engine = migrated.engine_for("datapulse_api")
+    queue = InlineTaskQueue(require_handlers=False)
+    metadata = PipelineMetadata(engine, queue, lambda: DuckDBWarehouse(path, read_only=True))
+    dataset = "staging.segment_series_test"
+    first = Materialization(dataset, "first-segments", 1, START, END, "succeeded")
+    second = replace(
+        first, external_run_id="second-segments", tick=2, finished_at=END + timedelta(hours=1)
+    )
+    third = replace(
+        second, external_run_id="third-segments", tick=3, finished_at=END + timedelta(hours=2)
+    )
+    try:
+        metadata.register_datasets({dataset: None})
+        with DuckDBWarehouse(path) as warehouse:
+            warehouse.execute("create schema staging")
+            warehouse.execute(
+                f"create table {dataset} (country varchar, channel varchar, region varchar)"
+            )
+            warehouse.execute(
+                f"""insert into {dataset} values
+                    ('MX', 'web', 'east'), ('MX', 'store', 'east'),
+                    ('US', 'web', 'west'), (null, 'web', null)
+                """
+            )
+        first_id = metadata.complete(first)
+        with DuckDBWarehouse(path) as warehouse:
+            warehouse.execute(f"delete from {dataset} where country = 'MX'")
+            warehouse.execute(f"insert into {dataset} values ('US', 'web', 'west')")
+        second_id = metadata.complete(second)
+
+        with Session(api_engine) as session, session.begin():
+            session.execute(
+                update(Dataset)
+                .where(Dataset.node_id == dataset)
+                .values(settings={"segment_dimensions": ["region", "missing"]})
+            )
+        third_id = metadata.complete(third)
+        with DuckDBWarehouse(path) as warehouse:
+            warehouse.execute(f"insert into {dataset} values ('US', 'web', 'west')")
+        assert metadata.complete(third) == third_id
+
+        with Session(engine) as session:
+            repository = ProfileRepository(session)
+            window = (None, None)
+            assert repository.series(dataset, None, "row_count", window) == [
+                ProfilePoint(first.finished_at, 1, 4, first_id),
+                ProfilePoint(second.finished_at, 2, 3, second_id),
+                ProfilePoint(third.finished_at, 3, 3, third_id),
+            ]
+            assert repository.series(dataset, None, "row_count", window, segment="country=US") == [
+                ProfilePoint(first.finished_at, 1, 1, first_id),
+                ProfilePoint(second.finished_at, 2, 2, second_id),
+            ]
+            assert repository.series(dataset, None, "row_count", window, segment="country=MX") == [
+                ProfilePoint(first.finished_at, 1, 2, first_id),
+            ]
+            assert repository.series(dataset, None, "row_count", window, segment="channel=web") == [
+                ProfilePoint(first.finished_at, 1, 3, first_id),
+                ProfilePoint(second.finished_at, 2, 3, second_id),
+            ]
+            assert repository.series(dataset, None, "row_count", window, segment="region=west") == [
+                ProfilePoint(third.finished_at, 3, 2, third_id),
+            ]
+            assert repository.series(
+                dataset, None, "row_count", window, segment="region=<null>"
+            ) == [
+                ProfilePoint(third.finished_at, 3, 1, third_id),
+            ]
+    finally:
+        api_engine.dispose()
         engine.dispose()

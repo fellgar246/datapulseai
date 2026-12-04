@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime, time
 
 from datapulse_core.interfaces import ColumnSchema, TableRef, Warehouse
+from datapulse_profiling.segments import DEFAULT_SEGMENT_DIMENSIONS, SegmentVolume, segment_volumes
 
 _NUMERIC_TYPES = frozenset(
     {
@@ -43,6 +44,7 @@ class TableProfile:
     row_count: int
     freshness_lag_seconds: float | None
     column_metrics: tuple[ColumnMetric, ...] = ()
+    segment_volumes: tuple[SegmentVolume, ...] = ()
 
 
 def profile_table(
@@ -51,6 +53,7 @@ def profile_table(
     columns: Sequence[ColumnSchema],
     *,
     as_of: datetime,
+    segment_dimensions: Sequence[str] = DEFAULT_SEGMENT_DIMENSIONS,
 ) -> TableProfile:
     """Measure a table as of an aware timestamp using its known catalog schema."""
     if as_of.utcoffset() is None:
@@ -60,6 +63,12 @@ def profile_table(
     freshness_column = next((name for name in _FRESHNESS_COLUMNS if name in temporal_columns), None)
     latest = f"max({_quote(freshness_column)})" if freshness_column is not None else "null"
     expressions = ["count(*)", latest]
+    column_names = {column.name for column in columns}
+    dimensions = [name for name in dict.fromkeys(segment_dimensions) if name in column_names]
+    # A discriminator keeps NULL distinct from values such as the empty string.
+    expressions.extend(
+        f"histogram(coalesce('v' || cast({_quote(name)} as varchar), 'n'))" for name in dimensions
+    )
     metrics: list[tuple[str, str]] = []
     for column in columns:
         identifier = _quote(column.name)
@@ -92,13 +101,15 @@ def profile_table(
         {"relation": relation},
     ).rows
     row_count, latest_at, *values = row
+    histogram_count = len(dimensions)
     return TableProfile(
         int(row_count),
         _freshness_lag(as_of, latest_at),
         tuple(
             ColumnMetric(column, metric, float(value) if value is not None else None)
-            for (column, metric), value in zip(metrics, values, strict=True)
+            for (column, metric), value in zip(metrics, values[histogram_count:], strict=True)
         ),
+        segment_volumes(dimensions, values[:histogram_count]),
     )
 
 
