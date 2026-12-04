@@ -1,14 +1,18 @@
-"""Persist and read table and column metric history in the metadata store."""
+"""Persist schema observations and read metric history in the metadata store."""
 
-from dataclasses import dataclass
+from collections.abc import Sequence
+from dataclasses import asdict, dataclass
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import select, tuple_
 from sqlalchemy.orm import Session
 
 from datapulse_core.db.tables import Dataset, PipelineRun, Profile
+from datapulse_core.interfaces import ColumnSchema
+from datapulse_core.schema import schema_hash
 from datapulse_profiling.profiler import TableProfile
+from datapulse_profiling.schema_diff import SchemaChange, diff_schema
 
 type SeriesWindow = tuple[datetime | None, datetime | None]
 
@@ -35,6 +39,37 @@ class ProfileRepository:
             Profile.segment.is_(None),
         )
         return self._session.scalar(statement.limit(1)) is not None
+
+    def record_schema(self, run: PipelineRun, columns: Sequence[ColumnSchema]) -> None:
+        """Record the schema while the caller holds the dataset's completion lock."""
+        digest = schema_hash((column.name, column.data_type) for column in columns)
+        snapshot = PipelineRun.details["schema_snapshot"]
+        baseline = self._session.execute(
+            select(PipelineRun.id, PipelineRun.schema_hash, snapshot)
+            .where(
+                PipelineRun.dataset_id == run.dataset_id,
+                PipelineRun.status == "succeeded",
+                tuple_(PipelineRun.finished_at, PipelineRun.id) < (run.finished_at, run.id),
+                snapshot.is_not(None),
+            )
+            .order_by(PipelineRun.finished_at.desc(), PipelineRun.id.desc())
+            .limit(1)
+        ).one_or_none()
+
+        details = dict(run.details)
+        changes: list[SchemaChange] = []
+        if baseline is not None:
+            baseline_id, baseline_hash, baseline_columns = baseline
+            details["schema_baseline_run_id"] = str(baseline_id)
+            if baseline_hash != digest:
+                changes = diff_schema(
+                    [ColumnSchema(**column) for column in baseline_columns], columns
+                )
+
+        run.schema_hash = digest
+        details["schema_snapshot"] = [asdict(column) for column in columns]
+        details["schema_diff"] = [asdict(change) for change in changes]
+        run.details = details
 
     def add(self, run: PipelineRun, profile: TableProfile) -> None:
         """Stage one profile for a completed run locked by the caller."""

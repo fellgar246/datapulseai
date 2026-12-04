@@ -37,10 +37,6 @@ def _load(
     table = context.asset_key.path[-1]
     try:
         result = _write(warehouse, source, table, report)
-        digest = result.schema_hash
-        if digest is None:
-            with warehouse() as connection:
-                digest = RawWriter(connection).latest_schema_hash(table, source.name)
     except Exception:
         pipeline_metadata.complete(
             Materialization(dataset, run_id, tick_number, started_at, datetime.now(UTC), "failed"),
@@ -56,8 +52,7 @@ def _load(
             datetime.now(UTC),
             "succeeded",
             result.rows_written,
-            digest,
-            datetime.fromisoformat(profile_as_of) if profile_as_of is not None else None,
+            profile_as_of=datetime.fromisoformat(profile_as_of) if profile_as_of else None,
         ),
         report,
     )

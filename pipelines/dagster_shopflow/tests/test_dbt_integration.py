@@ -183,8 +183,8 @@ def test_simulator_raw_and_dbt_build(
             freshness = profiles.series("raw.orders", None, "freshness_lag_seconds", (None, None))
             assert len(freshness) == 2
             assert all(point.value is not None and 0 <= point.value < 3600 for point in freshness)
-            check, rule = session.execute(
-                select(CheckResult, QualityRule)
+            check, rule, drifted_orders = session.execute(
+                select(CheckResult, QualityRule, PipelineRun)
                 .join(QualityRule)
                 .join(PipelineRun, PipelineRun.id == CheckResult.pipeline_run_id)
                 .where(
@@ -196,6 +196,13 @@ def test_simulator_raw_and_dbt_build(
             assert check.observed_value is not None
             assert check.observed_value > 0
             assert check.failing_rows[0]["errors"] == [{"field": "amount", "code": "decimal_type"}]
+            first_orders = next(run for run, name in first_runs if name == "raw.orders")
+            assert drifted_orders.schema_hash != first_orders.schema_hash
+            assert drifted_orders.details["schema_baseline_run_id"] == str(first_orders.id)
+            assert any(
+                change["kind"] == "added" and change["after"]["name"] == "amount_cents"
+                for change in drifted_orders.details["schema_diff"]
+            )
         assert len(queue.enqueued) == 22
         assert {task.name for task in queue.enqueued} == {"pipeline_run.completed"}
     finally:

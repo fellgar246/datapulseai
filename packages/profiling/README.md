@@ -25,3 +25,18 @@ session and call `series(dataset, column, metric, (start, end))`. Use `None` as 
 column for table-level metrics. Either time bound may be `None`. The start is
 inclusive and the end is exclusive. Points are ordered by measurement time and
 carry the value, pipeline run ID, and simulator tick when available.
+
+## Schema history
+
+Each profiled table's `pipeline_runs.schema_hash` is a SHA-256 of the warehouse
+column names and types. Column order and nullability are captured in the schema
+snapshot. Raw ingestion still records the source batch's hash in `_schema_hash`.
+
+The run's `details.schema_snapshot` stores the observed columns.
+`details.schema_diff` lists additions, removals, type changes and probable renames
+since the preceding successful run with a recorded snapshot. Each change includes
+the `before` and `after` column definitions where applicable.
+`details.schema_baseline_run_id` identifies the run used for comparison.
+A probable rename pairs a removed and an added column with the same type and
+ordinal position. The first successful run with a materialized table establishes
+the baseline.

@@ -19,7 +19,6 @@ from datapulse_core.errors import ConfigurationError, DependencyUnavailableError
 from datapulse_core.events import CompletionStatus, publish_pipeline_run_completed
 from datapulse_core.interfaces import TableRef, TaskQueue, Warehouse
 from datapulse_core.logging import get_logger
-from datapulse_core.schema import schema_hash
 from datapulse_ingestion.contracts import ContractPolicy
 from datapulse_ingestion.contracts.validation import ContractReport
 from datapulse_profiling.profiler import TableProfile, profile_table
@@ -38,7 +37,6 @@ class Materialization:
     finished_at: datetime
     status: CompletionStatus
     row_count: int | None = None
-    schema_hash: str | None = None
     profile_as_of: datetime | None = None
 
 
@@ -90,6 +88,12 @@ class PipelineMetadata:
             dataset_id = session.scalars(
                 select(Dataset.id).where(Dataset.node_id == outcome.dataset)
             ).one()
+            if outcome.status == "succeeded":
+                # Serialize observations of the same dataset through their commit.
+                lock_key = f"datapulse.profiling:{dataset_id}"
+                session.execute(
+                    select(func.pg_advisory_xact_lock(func.hashtextextended(lock_key, 0)))
+                )
             metrics = {
                 "tick": outcome.tick,
                 "status": outcome.status,
@@ -97,7 +101,6 @@ class PipelineMetadata:
                 "finished_at": outcome.finished_at,
                 "duration_ms": (outcome.finished_at - outcome.started_at).total_seconds() * 1000,
                 "row_count": outcome.row_count,
-                "schema_hash": outcome.schema_hash,
                 "completion_pending": True,
                 "updated_at": outcome.finished_at,
             }
@@ -111,9 +114,6 @@ class PipelineMetadata:
             if outcome.status == "succeeded":
                 updates["row_count"] = func.coalesce(
                     statement.excluded.row_count, PipelineRun.row_count
-                )
-                updates["schema_hash"] = func.coalesce(
-                    statement.excluded.schema_hash, PipelineRun.schema_hash
                 )
             run = session.scalars(
                 statement.on_conflict_do_update(
@@ -142,11 +142,7 @@ class PipelineMetadata:
                 columns = warehouse.get_schema(table)
             except NotFoundError:
                 # An incremental raw load can succeed without creating a table on its first tick.
-                if (
-                    table.schema != "raw"
-                    or outcome.row_count != 0
-                    or outcome.schema_hash is not None
-                ):
+                if table.schema != "raw" or outcome.row_count != 0:
                     raise
                 profile = TableProfile(0, None)
             else:
@@ -155,9 +151,7 @@ class PipelineMetadata:
                 )
                 if outcome.row_count is None:
                     run.row_count = profile.row_count
-                    run.schema_hash = schema_hash(
-                        (column.name, column.data_type) for column in columns
-                    )
+                repository.record_schema(run, columns)
         repository.add(run, profile)
 
     def publish_pending(self) -> None:

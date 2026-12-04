@@ -1,4 +1,4 @@
-from dataclasses import replace
+from dataclasses import asdict, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -6,13 +6,16 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from datapulse_core.db.tables import PipelineRun, Profile
+from datapulse_core.db.tables import Dataset, PipelineRun, Profile
 from datapulse_core.errors import NotFoundError
+from datapulse_core.interfaces import ColumnSchema, TableRef
+from datapulse_core.schema import schema_hash
 from datapulse_core.testing import InlineTaskQueue
 from datapulse_core.testing.postgres import Database
 from datapulse_core.warehouse.duckdb import DuckDBWarehouse
 from datapulse_dagster_shopflow.hooks import Materialization, PipelineMetadata
 from datapulse_profiling.repository import ProfilePoint, ProfileRepository
+from datapulse_profiling.schema_diff import SchemaChange
 
 pytestmark = pytest.mark.integration
 
@@ -71,6 +74,8 @@ def test_completion_persists_ordered_series_and_keeps_one_profile_on_retry(
             assert len(rows) == 9
             assert rows[0].dataset_id == session.get_one(PipelineRun, later_id).dataset_id
             assert session.get_one(PipelineRun, later_id).row_count == 2
+            assert "schema_baseline_run_id" not in session.get_one(PipelineRun, earlier_id).details
+            assert session.get_one(PipelineRun, empty_id).schema_hash is None
             assert not repository.has_profile(failed_id)
         assert [task.payload["status"] for task in queue.enqueued] == [
             "succeeded",
@@ -79,6 +84,91 @@ def test_completion_persists_ordered_series_and_keeps_one_profile_on_retry(
             "failed",
             "succeeded",
         ]
+    finally:
+        engine.dispose()
+
+
+def test_completion_persists_schema_diffs_and_keeps_the_original_observation_on_retry(
+    migrated: Database, tmp_path: Path
+) -> None:
+    path = tmp_path / "warehouse.duckdb"
+    engine = migrated.engine_for("datapulse_pipeline")
+    queue = InlineTaskQueue(require_handlers=False)
+    metadata = PipelineMetadata(engine, queue, lambda: DuckDBWarehouse(path, read_only=True))
+    table = TableRef("raw", "schema_history_test")
+    dataset = table.qualified
+    first = Materialization(dataset, "first-schema", 1, START, END, "succeeded", row_count=0)
+    failed = replace(
+        first,
+        external_run_id="failed-schema",
+        finished_at=END + timedelta(minutes=1),
+        status="failed",
+    )
+    changed = replace(first, external_run_id="changed-schema", finished_at=END + timedelta(hours=1))
+    repeated = replace(first, external_run_id="same-schema", finished_at=END + timedelta(hours=2))
+    try:
+        metadata.register_datasets({dataset: None})
+        with Session(engine) as session, session.begin():
+            dataset_id = session.scalars(select(Dataset.id).where(Dataset.node_id == dataset)).one()
+            session.add(
+                PipelineRun(
+                    dataset_id=dataset_id,
+                    asset_key="raw/schema_history_test",
+                    external_run_id="legacy-schema",
+                    status="succeeded",
+                    started_at=START,
+                    finished_at=START,
+                    schema_hash="legacy-batch-hash",
+                )
+            )
+        with DuckDBWarehouse(path) as warehouse:
+            warehouse.execute("create schema raw")
+            warehouse.execute(f"create table {dataset} (amount int, units int, retired bool)")
+            initial_columns = warehouse.get_schema(table)
+        first_id = metadata.complete(first)
+        failed_id = metadata.complete(failed)
+        with DuckDBWarehouse(path) as warehouse:
+            warehouse.execute(f"alter table {dataset} rename amount to total")
+            warehouse.execute(f"alter table {dataset} alter units type bigint")
+            warehouse.execute(f"alter table {dataset} drop retired")
+            warehouse.execute(f"alter table {dataset} add country varchar")
+            changed_columns = warehouse.get_schema(table)
+        changed_id = metadata.complete(changed)
+        repeated_id = metadata.complete(repeated)
+        with DuckDBWarehouse(path) as warehouse:
+            warehouse.execute(f"alter table {dataset} add age int")
+        assert metadata.complete(changed) == changed_id
+
+        with Session(engine) as session:
+            first_run = session.get_one(PipelineRun, first_id)
+            failed_run = session.get_one(PipelineRun, failed_id)
+            changed_run = session.get_one(PipelineRun, changed_id)
+            repeated_run = session.get_one(PipelineRun, repeated_id)
+            assert first_run.details == {
+                "schema_snapshot": [asdict(column) for column in initial_columns],
+                "schema_diff": [],
+            }
+            assert first_run.schema_hash == schema_hash(
+                (column.name, column.data_type) for column in initial_columns
+            )
+            assert failed_run.schema_hash is None
+            assert failed_run.details == {}
+            assert changed_run.schema_hash == schema_hash(
+                (column.name, column.data_type) for column in changed_columns
+            )
+            assert changed_run.details["schema_snapshot"] == [
+                asdict(column) for column in changed_columns
+            ]
+            assert changed_run.details["schema_baseline_run_id"] == str(first_id)
+            assert changed_run.details["schema_diff"] == [
+                asdict(SchemaChange("probable_rename", initial_columns[0], changed_columns[0])),
+                asdict(SchemaChange("type_changed", initial_columns[1], changed_columns[1])),
+                asdict(SchemaChange("removed", initial_columns[2], None)),
+                asdict(SchemaChange("added", None, ColumnSchema("country", "VARCHAR", True, 3))),
+            ]
+            assert repeated_run.details["schema_baseline_run_id"] == str(changed_id)
+            assert repeated_run.details["schema_diff"] == []
+            assert repeated_run.schema_hash == changed_run.schema_hash
     finally:
         engine.dispose()
 
