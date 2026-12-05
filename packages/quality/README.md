@@ -56,3 +56,17 @@ includes both values in the sample.
 validate each query as a single read-only `SELECT` using SQLGlot. Use named
 warehouse tables and recognized SQL functions. Bind placeholders such as
 `:date` through `compile_rule(..., parameters={"date": run_date})`.
+
+## Run checks on materialization
+
+Dagster loads the rule files from the repository's `rules/` directory and runs
+the configured YAML checks when a successful materialization completes. It
+uses the same reference time as profiling and supplies its date for `:date`.
+Each rule definition is registered in Postgres and changes create a new version.
+Existing contracts keep their `contract` origin and their own rule IDs.
+
+Check results and profiles commit together. A compilation or execution error
+produces an `error` result and the other rules continue. A failed check emits
+`check.failed` after `pipeline_run.completed` is published. Pending events stay
+with the run until Redis accepts them. Consumers can deduplicate retries using
+the check result ID.

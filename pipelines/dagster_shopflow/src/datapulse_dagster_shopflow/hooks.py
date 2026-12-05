@@ -16,17 +16,26 @@ from sqlalchemy.orm import Session
 from datapulse_core.db.session import create_session_factory, session_scope
 from datapulse_core.db.tables import CheckResult, Dataset, PipelineRun, QualityRule
 from datapulse_core.errors import ConfigurationError, DependencyUnavailableError, NotFoundError
-from datapulse_core.events import CompletionStatus, publish_pipeline_run_completed
+from datapulse_core.events import (
+    CompletionStatus,
+    publish_check_failed,
+    publish_pipeline_run_completed,
+)
 from datapulse_core.interfaces import TableRef, TaskQueue, Warehouse
 from datapulse_core.logging import get_logger
+from datapulse_core.models import Severity
 from datapulse_ingestion.contracts import ContractPolicy
 from datapulse_ingestion.contracts.validation import ContractReport
 from datapulse_profiling.profiler import TableProfile, profile_table
 from datapulse_profiling.repository import ProfileRepository
 from datapulse_profiling.segments import configured_dimensions
+from datapulse_quality.loader import load_rules
+from datapulse_quality.runner import QualityRunner
 
 _logger = get_logger(__name__)
 PROFILE_AS_OF_TAG = "profile_as_of"
+_PENDING_CHECK_FAILURES = "pending_check_failures"
+_COMPLETION_PUBLISHED = "completion_published"
 
 
 @dataclass(frozen=True, slots=True)
@@ -49,10 +58,12 @@ class PipelineMetadata:
         engine: Engine,
         queue: TaskQueue,
         warehouse: Callable[[], AbstractContextManager[Warehouse]],
+        quality: QualityRunner | None = None,
     ) -> None:
         self._sessions = create_session_factory(engine)
         self._queue = queue
         self._warehouse = warehouse
+        self._quality = quality or QualityRunner()
         self._queue_available = True
 
     def register_datasets(self, datasets: Mapping[str, str | None]) -> None:
@@ -122,26 +133,33 @@ class PipelineMetadata:
                     set_=updates,
                 ).returning(PipelineRun)
             ).one()
+            checks: list[CheckResult] = []
             if contract is not None and contract.invalid_rows:
-                _record_contract_failure(session, dataset_id, run.id, outcome.dataset, contract)
+                check = _record_contract_failure(
+                    session, dataset_id, run.id, outcome.dataset, contract
+                )
+                if check is not None:
+                    checks.append(check)
             if outcome.status == "succeeded":
-                self._profile_completed(session, run, outcome, settings)
+                checks.extend(self._observe_completed(session, run, outcome, settings))
+            _stage_check_failures(session, run, checks)
         self.publish_pending()
         return run.id
 
-    def _profile_completed(
+    def _observe_completed(
         self,
         session: Session,
         run: PipelineRun,
         outcome: Materialization,
         settings: Mapping[str, object],
-    ) -> None:
-        # The run upsert locks this ID until both the outcome and its profile commit.
+    ) -> list[CheckResult]:
+        # The profile marks a run whose checks and observation were committed together.
         repository = ProfileRepository(session)
         if repository.has_profile(run.id):
-            return
+            return []
 
         table = TableRef.parse(outcome.dataset)
+        as_of = outcome.profile_as_of or outcome.finished_at
         with self._warehouse() as warehouse:
             try:
                 columns = warehouse.get_schema(table)
@@ -155,16 +173,19 @@ class PipelineMetadata:
                     warehouse,
                     table,
                     columns,
-                    as_of=outcome.profile_as_of or outcome.finished_at,
+                    as_of=as_of,
                     segment_dimensions=configured_dimensions(settings, outcome.dataset),
                 )
                 if outcome.row_count is None:
                     run.row_count = profile.row_count
                 repository.record_schema(run, columns)
-        repository.add(run, profile)
+            repository.add(run, profile)
+            return self._quality.on_pipeline_run_completed(
+                session, run, table, warehouse, as_of=as_of
+            )
 
     def publish_pending(self) -> None:
-        """Retry committed events on startup. A failed send leaves the row pending."""
+        """Relay committed completion and check events, acknowledging each separately."""
         if not self._queue_available:
             return
         for _ in range(100):
@@ -181,25 +202,69 @@ class PipelineMetadata:
                     return
                 run, dataset = pending
                 try:
-                    asyncio.run(
-                        publish_pipeline_run_completed(
-                            self._queue,
-                            pipeline_run_id=run.id,
-                            dataset=dataset,
-                            tick=run.tick,
-                            status=cast(CompletionStatus, run.status),
-                        )
-                    )
+                    self._publish_next(run, dataset)
                 except DependencyUnavailableError:
                     self._queue_available = False
-                    _logger.warning("pipeline_completion_pending", pipeline_run_id=str(run.id))
+                    _logger.warning("pipeline_event_pending", pipeline_run_id=str(run.id))
                     return
+
+    def _publish_next(self, run: PipelineRun, dataset: str) -> None:
+        if not run.details.get(_COMPLETION_PUBLISHED):
+            asyncio.run(
+                publish_pipeline_run_completed(
+                    self._queue,
+                    pipeline_run_id=run.id,
+                    dataset=dataset,
+                    tick=run.tick,
+                    status=cast(CompletionStatus, run.status),
+                )
+            )
+            if run.details.get(_PENDING_CHECK_FAILURES):
+                run.details = {**run.details, _COMPLETION_PUBLISHED: True}
+            else:
                 run.completion_pending = False
+            return
+
+        details = dict(run.details)
+        pending, *remaining = details.pop(_PENDING_CHECK_FAILURES)
+        asyncio.run(
+            publish_check_failed(
+                self._queue,
+                check_result_id=UUID(pending["check_result_id"]),
+                rule_id=UUID(pending["rule_id"]),
+                dataset=dataset,
+                severity=cast(Severity, pending["severity"]),
+            )
+        )
+        if remaining:
+            details[_PENDING_CHECK_FAILURES] = remaining
+        else:
+            details.pop(_COMPLETION_PUBLISHED)
+            run.completion_pending = False
+        run.details = details
+
+
+def _stage_check_failures(session: Session, run: PipelineRun, checks: list[CheckResult]) -> None:
+    failed = [check for check in checks if check.status == "failed"]
+    if failed:
+        session.flush()
+        pending = [
+            {
+                "check_result_id": str(check.id),
+                "rule_id": str(check.rule_id),
+                "severity": check.severity,
+            }
+            for check in failed
+        ]
+        run.details = {
+            **run.details,
+            _PENDING_CHECK_FAILURES: [*run.details.get(_PENDING_CHECK_FAILURES, []), *pending],
+        }
 
 
 def _record_contract_failure(
     session: Session, dataset_id: UUID, run_id: UUID, dataset: str, contract: ContractReport
-) -> None:
+) -> CheckResult | None:
     rule_key = f"{dataset}.contract"
     session.execute(
         insert(QualityRule)
@@ -225,26 +290,30 @@ def _record_contract_failure(
         )
         is None
     ):
-        session.add(
-            CheckResult(
-                rule_id=rule_id,
-                pipeline_run_id=run_id,
-                dataset_id=dataset_id,
-                status="failed",
-                severity="medium",
-                observed_value=float(contract.invalid_rows),
-                threshold={"invalid_rows": 0, "policy": contract.policy},
-                failing_rows=contract.samples,
-                message=f"{contract.invalid_rows} rows failed {contract.model.__name__}",
-            )
+        check = CheckResult(
+            rule_id=rule_id,
+            pipeline_run_id=run_id,
+            dataset_id=dataset_id,
+            status="failed",
+            severity="medium",
+            observed_value=float(contract.invalid_rows),
+            threshold={"invalid_rows": 0, "policy": contract.policy},
+            failing_rows=contract.samples,
+            message=f"{contract.invalid_rows} rows failed {contract.model.__name__}",
         )
+        session.add(check)
+        return check
+    return None
 
 
 def pipeline_metadata_resource(datasets: Mapping[str, str | None]) -> ResourceDefinition:
     @resource(required_resource_keys={"pipeline_db", "task_queue", "warehouse"})
     def pipeline_metadata(context: InitResourceContext) -> PipelineMetadata:
         metadata = PipelineMetadata(
-            context.resources.pipeline_db, context.resources.task_queue, context.resources.warehouse
+            context.resources.pipeline_db,
+            context.resources.task_queue,
+            context.resources.warehouse,
+            QualityRunner(load_rules()),
         )
         metadata.register_datasets(datasets)
         return metadata

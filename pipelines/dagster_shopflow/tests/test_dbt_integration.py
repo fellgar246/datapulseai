@@ -191,6 +191,7 @@ def test_simulator_raw_and_dbt_build(
                 .where(
                     PipelineRun.external_run_id == drifted_run.run_id,
                     CheckResult.status == "failed",
+                    QualityRule.origin == "contract",
                 )
             ).one()
             assert rule.rule_key == "raw.orders.contract"
@@ -204,8 +205,28 @@ def test_simulator_raw_and_dbt_build(
                 change["kind"] == "added" and change["after"]["name"] == "amount_cents"
                 for change in drifted_orders.details["schema_diff"]
             )
-        assert len(queue.enqueued) == 22
-        assert {task.name for task in queue.enqueued} == {"pipeline_run.completed"}
+            check_rows = session.execute(
+                select(CheckResult, QualityRule.rule_key, PipelineRun.external_run_id)
+                .join(QualityRule, QualityRule.id == CheckResult.rule_id)
+                .join(PipelineRun, PipelineRun.id == CheckResult.pipeline_run_id)
+                .where(
+                    PipelineRun.external_run_id.in_([result.run_id, drifted_run.run_id]),
+                    QualityRule.origin == "yaml",
+                )
+            ).all()
+            assert len(check_rows) == 10
+            observed = {(key, run_id): check for check, key, run_id in check_rows}
+            reconciliation = "daily_revenue_order_count_reconciles"
+            assert observed[reconciliation, result.run_id].status == "passed"
+            drifted_revenue = observed[reconciliation, drifted_run.run_id]
+            assert drifted_revenue.status == "failed"
+            assert {
+                "check_result_id": str(drifted_revenue.id),
+                "rule_id": str(drifted_revenue.rule_id),
+                "dataset": "marts.daily_revenue",
+                "severity": "high",
+            } in [task.payload for task in queue.enqueued if task.name == "check.failed"]
+        assert sum(task.name == "pipeline_run.completed" for task in queue.enqueued) == 22
     finally:
         sink.reset()
         payments.reset()

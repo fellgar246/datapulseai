@@ -490,6 +490,7 @@ dependencies = [
     { name = "datapulse-core" },
     { name = "datapulse-ingestion" },
     { name = "datapulse-profiling" },
+    { name = "datapulse-quality" },
     { name = "datapulse-simulator" },
     { name = "dbt-core" },
     { name = "dbt-duckdb" },
@@ -507,6 +508,7 @@ requires-dist = [
     { name = "datapulse-core", editable = "packages/core" },
     { name = "datapulse-ingestion", editable = "packages/ingestion" },
     { name = "datapulse-profiling", editable = "packages/profiling" },
+    { name = "datapulse-quality", editable = "packages/quality" },
     { name = "datapulse-simulator", editable = "packages/simulator" },
     { name = "dbt-core", specifier = ">=1.10.6,<2" },
     { name = "dbt-duckdb", specifier = ">=1.10,<2" },
@@ -568,6 +570,7 @@ dependencies = [
     { name = "datapulse-core" },
     { name = "pydantic" },
     { name = "pyyaml" },
+    { name = "sqlalchemy" },
     { name = "sqlglot" },
 ]
 
@@ -576,6 +579,7 @@ requires-dist = [
     { name = "datapulse-core", editable = "packages/core" },
     { name = "pydantic", specifier = ">=2.14.4" },
     { name = "pyyaml", specifier = ">=6.0.4" },
+    { name = "sqlalchemy", specifier = ">=2.1.9" },
     { name = "sqlglot", specifier = ">=30.38.0" },
 ]
 

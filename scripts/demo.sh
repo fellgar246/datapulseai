@@ -24,15 +24,15 @@ for scenario in "${scenarios[@]}"; do
 done
 "${compose[@]}" exec -T dagster "${simulation[@]}"
 
-"${compose[@]}" exec -T dagster dagster job execute \
-    -m datapulse_dagster_shopflow.definitions -j shopflow --tags '{"tick":"47"}'
-
 "${compose[@]}" exec -T dagster python - "${scenarios[@]}" <<'PY'
+import json
+import subprocess
 import sys
 
 from datapulse_core.settings import load_shopflow_settings
 from datapulse_core.warehouse.duckdb import DuckDBWarehouse
-from datapulse_simulator.clock import DuckDBClockStore
+from datapulse_dagster_shopflow.hooks import PROFILE_AS_OF_TAG
+from datapulse_simulator.clock import TICK, DuckDBClockStore
 from datapulse_simulator.faults import DuckDBFaultLog
 from datapulse_simulator.runner import SimulatorSettings
 
@@ -41,6 +41,16 @@ clock = DuckDBClockStore(state_path).load()
 if clock is None or clock.current_tick != 48:
     raise SystemExit("Expected exactly 48 completed simulator ticks")
 print("Verified 48 simulator ticks")
+
+tags = {
+    "tick": str(clock.current_tick - 1),
+    PROFILE_AS_OF_TAG: (clock.start + clock.current_tick * TICK).isoformat(),
+}
+subprocess.run(
+    ["dagster", "job", "execute", "-m", "datapulse_dagster_shopflow.definitions",
+     "-j", "shopflow", "--tags", json.dumps(tags)],
+    check=True,
+)
 
 faults = [record for record in DuckDBFaultLog(state_path).records() if record.seed == clock.seed]
 applied = {record.scenario_id for record in faults if record.rows_affected or record.details.get("commit")}

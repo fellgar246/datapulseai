@@ -10,6 +10,7 @@ dependencies = [
     "datapulse-core",
     "datapulse-ingestion",
     "datapulse-profiling",
+    "datapulse-quality",
     "datapulse-simulator",
     "dbt-core>=1.10.6,<2",
     "dbt-duckdb>=1.10,<2",
@@ -27,6 +28,7 @@ build-backend = "uv_build"
 datapulse-core = { workspace = true }
 datapulse-ingestion = { workspace = true }
 datapulse-profiling = { workspace = true }
+datapulse-quality = { workspace = true }
 datapulse-simulator = { workspace = true }
 
 [tool.dagster]

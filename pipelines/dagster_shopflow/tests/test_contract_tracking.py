@@ -15,6 +15,7 @@ from datapulse_core.testing.postgres import Database
 from datapulse_core.warehouse.duckdb import DuckDBWarehouse
 from datapulse_dagster_shopflow.assets.raw import payments
 from datapulse_dagster_shopflow.definitions import defs
+from datapulse_dagster_shopflow.hooks import PROFILE_AS_OF_TAG
 
 
 class InterruptibleQueue(InlineTaskQueue):
@@ -74,7 +75,11 @@ def test_contract_policies_and_recovery_of_pending_events(
                 "warehouse": lambda: DuckDBWarehouse(warehouse_path),
                 "task_queue": queue,
             }
-            warned = materialize([payments], resources=resources, tags={"tick": "4"})
+            warned = materialize(
+                [payments],
+                resources=resources,
+                tags={"tick": "4", PROFILE_AS_OF_TAG: timestamps[1]},
+            )
             assert warned.success
             with Session(engine) as session:
                 pending = session.scalars(
@@ -91,9 +96,17 @@ def test_contract_policies_and_recovery_of_pending_events(
                 dataset.settings = {**original_settings, "contract_policy": "quarantine"}
 
             queue.available = True
-            quarantined = materialize([payments], resources=resources, tags={"tick": "5"})
+            quarantined = materialize(
+                [payments],
+                resources=resources,
+                tags={"tick": "5", PROFILE_AS_OF_TAG: timestamps[2]},
+            )
             assert quarantined.success
-            no_changes = materialize([payments], resources=resources, tags={"tick": "6"})
+            no_changes = materialize(
+                [payments],
+                resources=resources,
+                tags={"tick": "6", PROFILE_AS_OF_TAG: timestamps[2]},
+            )
             assert no_changes.success
             failed = materialize(
                 [payments], resources=resources, tags={"tick": "7"}, raise_on_error=False
@@ -114,7 +127,11 @@ def test_contract_policies_and_recovery_of_pending_events(
             checks = session.execute(
                 select(CheckResult, PipelineRun)
                 .join(PipelineRun, PipelineRun.id == CheckResult.pipeline_run_id)
-                .where(PipelineRun.external_run_id.in_([warned.run_id, quarantined.run_id]))
+                .join(QualityRule, QualityRule.id == CheckResult.rule_id)
+                .where(
+                    PipelineRun.external_run_id.in_([warned.run_id, quarantined.run_id]),
+                    QualityRule.origin == "contract",
+                )
                 .order_by(PipelineRun.tick)
             ).all()
             assert [check.threshold for check, _ in checks] == [
@@ -141,8 +158,15 @@ def test_contract_policies_and_recovery_of_pending_events(
             ).one()
             assert no_changes_run.row_count == 0
             assert no_changes_run.schema_hash == checks[1][1].schema_hash
+            contract_ids = {str(check.id) for check, _ in checks}
 
-        assert [task.payload["tick"] for task in queue.enqueued] == [4, 5, 6, 7]
+        completions = [task for task in queue.enqueued if task.name == "pipeline_run.completed"]
+        assert [task.payload["tick"] for task in completions] == [4, 5, 6, 7]
+        assert {
+            task.payload["check_result_id"]
+            for task in queue.enqueued
+            if task.name == "check.failed"
+        } == contract_ids
         assert queue.enqueued[0].payload == {
             "dataset": "raw.payments",
             "tick": 4,

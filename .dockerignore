@@ -10,6 +10,7 @@
 !packages/
 !apps/
 !pipelines/
+!rules/
 !evals/
 evals/*
 !evals/scenarios/

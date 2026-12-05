@@ -4,6 +4,7 @@ from typing import Literal
 from uuid import UUID
 
 from datapulse_core.interfaces import TaskQueue
+from datapulse_core.models import Severity
 
 type CompletionStatus = Literal["succeeded", "failed"]
 
@@ -24,5 +25,20 @@ async def publish_pipeline_run_completed(
             "dataset": dataset,
             "tick": tick,
             "status": status,
+        },
+    )
+
+
+async def publish_check_failed(
+    queue: TaskQueue, *, check_result_id: UUID, rule_id: UUID, dataset: str, severity: Severity
+) -> str:
+    """Enqueue a failed check. Consumers can deduplicate by check result ID."""
+    return await queue.enqueue(
+        "check.failed",
+        {
+            "check_result_id": str(check_result_id),
+            "rule_id": str(rule_id),
+            "dataset": dataset,
+            "severity": severity,
         },
     )
