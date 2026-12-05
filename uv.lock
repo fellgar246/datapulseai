@@ -564,6 +564,18 @@ requires-dist = [
 name = "datapulse-quality"
 version = "0.1.0"
 source = { editable = "packages/quality" }
+dependencies = [
+    { name = "datapulse-core" },
+    { name = "pydantic" },
+    { name = "pyyaml" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "datapulse-core", editable = "packages/core" },
+    { name = "pydantic", specifier = ">=2.14.4" },
+    { name = "pyyaml", specifier = ">=6.0.4" },
+]
 
 [[package]]
 name = "datapulse-rag"

@@ -1,0 +1,8 @@
+dataset: raw.payments
+owner: data-commerce
+rules:
+  - id: raw_payments_created_at_fresh
+    type: freshness
+    column: created_at
+    max_lag: 2h
+    severity: high

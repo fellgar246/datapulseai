@@ -1,0 +1,7 @@
+dataset: raw.orders
+owner: data-commerce
+rules:
+  - id: raw_orders_order_id_unique
+    type: unique
+    column: order_id
+    severity: critical

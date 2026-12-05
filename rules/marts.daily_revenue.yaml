@@ -1,0 +1,14 @@
+dataset: marts.daily_revenue
+owner: data-commerce
+rules:
+  - id: daily_revenue_order_count_reconciles
+    type: reconciliation
+    left: >-
+      select count(*) from staging.stg_orders as orders
+      where orders.status = 'placed' and exists (
+        select 1 from staging.stg_payments as payments
+        where payments.status = 'captured' and payments.order_id = orders.order_id
+      )
+    right: select coalesce(sum(order_count), 0) from marts.daily_revenue
+    tolerance_pct: 0
+    severity: high

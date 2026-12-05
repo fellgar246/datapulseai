@@ -1,0 +1,13 @@
+dataset: staging.stg_orders
+owner: data-commerce
+defaults:
+  severity: high
+rules:
+  - id: staging_orders_customer_present
+    type: not_null
+    column: customer_id
+  - id: staging_orders_amount_range
+    type: range
+    column: amount
+    min: 0
+    max: 50000

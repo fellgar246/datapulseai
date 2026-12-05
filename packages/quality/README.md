@@ -1,0 +1,29 @@
+# DataPulse Quality Rules
+
+Declare quality rules in `rules/<dataset>.yaml`. Each document names a dataset
+such as `staging.stg_orders`, can name an owner, and supplies a `rules` list.
+Each rule has a unique `id`, a `type`, and the fields for that type. A rule can
+set `severity` to `low`, `medium`, `high`, or `critical`. It otherwise inherits
+`defaults.severity`, which defaults to `medium`.
+
+| Type | Fields |
+| --- | --- |
+| `not_null`, `unique` | `column` |
+| `accepted_values` | `column`, nonempty `values` list of strings, numbers, or booleans |
+| `range` | `column`, numeric `min` and/or `max` |
+| `regex` | `column`, `pattern` |
+| `row_count` | Nonnegative integer `min` and/or `max` |
+| `freshness` | `column`, positive `max_lag` in seconds (`s`), minutes (`m`), hours (`h`), or days (`d`) |
+| `referential` | `column`, `ref` in `schema.table.column` form |
+| `reconciliation` | `left` and `right` SQL queries, nonnegative `tolerance_pct` |
+| `custom_sql` | `sql` |
+
+Bounds are inclusive. Use plain column names and `schema.table` dataset names.
+Quote values such as `on` or dates when they represent strings.
+The ingestion pipeline manages `contract` rules separately.
+
+Call `load_rule_file(path)` to validate one file or `load_rules(directory)` to
+load the directory's `*.yaml` files in filename order. The loader returns typed
+rule sets with resolved severities. It rejects duplicate IDs across the files
+being loaded. Errors raise `InvalidInputError` and identify the file, one-based
+line, and reason.
