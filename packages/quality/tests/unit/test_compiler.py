@@ -10,7 +10,6 @@ from datapulse_core.warehouse.duckdb import DuckDBWarehouse
 from datapulse_quality.compiler import RuleObservation, compile_rule
 from datapulse_quality.schema import (
     AcceptedValuesRule,
-    FreshnessRule,
     NotNullRule,
     RangeRule,
     RegexRule,
@@ -138,9 +137,6 @@ def test_quoted_names_and_sample_columns_that_match_result_labels(tmp_path: Path
     )
 
 
-def test_rejects_unsupported_rule_types_and_dialects() -> None:
-    freshness = FreshnessRule(id="recent", type="freshness", column="created_at", max_lag="1h")
-    with pytest.raises(InvalidInputError, match="type 'freshness'"):
-        compile_rule(DATASET, freshness)
+def test_rejects_unsupported_dialects() -> None:
     with pytest.raises(InvalidInputError, match="dialect 'athena'"):
         compile_rule(DATASET, CASES[0][0], dialect="athena")

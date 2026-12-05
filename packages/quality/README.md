@@ -28,11 +28,10 @@ rule sets with resolved severities. It rejects duplicate IDs across the files
 being loaded. Errors raise `InvalidInputError` and identify the file, one-based
 line, and reason.
 
-## Compile and evaluate basic rules
+## Compile and evaluate rules
 
 `compile_rule(TableRef.parse(dataset), rule, dialect=warehouse.dialect)` builds
-a parameterized DuckDB query for `not_null`, `unique`, `accepted_values`,
-`range`, `regex`, or `row_count`. The compiled rule exposes its SQL, bound
+a parameterized DuckDB query. The compiled rule exposes its SQL, bound
 parameters, and threshold. `compiled.evaluate(warehouse)` returns the observed
 value, whether the rule passed, and a sample of up to 20 rows from the same query.
 
@@ -41,3 +40,19 @@ repeated non-null value group. `not_null` detects nulls and other column rules
 skip them. `regex` uses a substring match unless the pattern is anchored.
 `row_count` observes the whole-table count and samples table rows when a bound
 is violated. An empty table can fail a minimum count and yield an empty sample.
+
+`freshness` measures the age in seconds of the most recent timestamp. It uses
+DuckDB's current time unless you provide a timezone-aware `as_of`. A table
+without an observed timestamp fails the check with a null observed value.
+`referential` counts rows whose non-null key has no match in the reference table.
+
+`reconciliation` compares two queries that each return one numeric value. It
+measures the absolute difference as a percentage of the absolute left value and
+passes when the result is within `tolerance_pct`. Two zeros match, and an
+undefined percentage fails with a null observation. A failed comparison
+includes both values in the sample.
+
+`custom_sql` treats every returned row as a failure. It and `reconciliation`
+validate each query as a single read-only `SELECT` using SQLGlot. Use named
+warehouse tables and recognized SQL functions. Bind placeholders such as
+`:date` through `compile_rule(..., parameters={"date": run_date})`.

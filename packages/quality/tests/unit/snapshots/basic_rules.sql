@@ -2,7 +2,7 @@
 WITH "rule_rows" AS (
   SELECT
     *
-  FROM QUERY_TABLE('"' || REPLACE(CURRENT_DATABASE(), '"', '""') || '".' || $relation)
+  FROM QUERY_TABLE('"' || REPLACE(CURRENT_DATABASE(), '"', '""') || '".' || $relation) AS "rule_source"
   WHERE
     "order_id" IS NULL
 ), "rule_totals" AS (
@@ -13,6 +13,7 @@ WITH "rule_rows" AS (
 SELECT
   "rule_totals"."observed_value",
   NOT "rule_totals"."observed_value" > 0 AS "passed",
+  "rule_totals"."observed_value" > 0 AS "has_sample",
   "rule_sample".*
 FROM "rule_totals"
 LEFT JOIN (
@@ -27,7 +28,7 @@ LEFT JOIN (
 WITH "rule_rows" AS (
   SELECT
     *
-  FROM QUERY_TABLE('"' || REPLACE(CURRENT_DATABASE(), '"', '""') || '".' || $relation)
+  FROM QUERY_TABLE('"' || REPLACE(CURRENT_DATABASE(), '"', '""') || '".' || $relation) AS "rule_source"
   WHERE
     NOT "order_id" IS NULL
   QUALIFY
@@ -40,6 +41,7 @@ WITH "rule_rows" AS (
 SELECT
   "rule_totals"."observed_value",
   NOT "rule_totals"."observed_value" > 0 AS "passed",
+  "rule_totals"."observed_value" > 0 AS "has_sample",
   "rule_sample".*
 FROM "rule_totals"
 LEFT JOIN (
@@ -54,7 +56,7 @@ LEFT JOIN (
 WITH "rule_rows" AS (
   SELECT
     *
-  FROM QUERY_TABLE('"' || REPLACE(CURRENT_DATABASE(), '"', '""') || '".' || $relation)
+  FROM QUERY_TABLE('"' || REPLACE(CURRENT_DATABASE(), '"', '""') || '".' || $relation) AS "rule_source"
   WHERE
     NOT "channel" IN ($value_0, $value_1)
 ), "rule_totals" AS (
@@ -65,6 +67,7 @@ WITH "rule_rows" AS (
 SELECT
   "rule_totals"."observed_value",
   NOT "rule_totals"."observed_value" > 0 AS "passed",
+  "rule_totals"."observed_value" > 0 AS "has_sample",
   "rule_sample".*
 FROM "rule_totals"
 LEFT JOIN (
@@ -79,7 +82,7 @@ LEFT JOIN (
 WITH "rule_rows" AS (
   SELECT
     *
-  FROM QUERY_TABLE('"' || REPLACE(CURRENT_DATABASE(), '"', '""') || '".' || $relation)
+  FROM QUERY_TABLE('"' || REPLACE(CURRENT_DATABASE(), '"', '""') || '".' || $relation) AS "rule_source"
   WHERE
     "amount" < $min OR "amount" > $max
 ), "rule_totals" AS (
@@ -90,6 +93,7 @@ WITH "rule_rows" AS (
 SELECT
   "rule_totals"."observed_value",
   NOT "rule_totals"."observed_value" > 0 AS "passed",
+  "rule_totals"."observed_value" > 0 AS "has_sample",
   "rule_sample".*
 FROM "rule_totals"
 LEFT JOIN (
@@ -104,7 +108,7 @@ LEFT JOIN (
 WITH "rule_rows" AS (
   SELECT
     *
-  FROM QUERY_TABLE('"' || REPLACE(CURRENT_DATABASE(), '"', '""') || '".' || $relation)
+  FROM QUERY_TABLE('"' || REPLACE(CURRENT_DATABASE(), '"', '""') || '".' || $relation) AS "rule_source"
   WHERE
     NOT REGEXP_MATCHES("currency", $pattern)
 ), "rule_totals" AS (
@@ -115,6 +119,7 @@ WITH "rule_rows" AS (
 SELECT
   "rule_totals"."observed_value",
   NOT "rule_totals"."observed_value" > 0 AS "passed",
+  "rule_totals"."observed_value" > 0 AS "has_sample",
   "rule_sample".*
 FROM "rule_totals"
 LEFT JOIN (
@@ -129,7 +134,7 @@ LEFT JOIN (
 WITH "rule_rows" AS (
   SELECT
     *
-  FROM QUERY_TABLE('"' || REPLACE(CURRENT_DATABASE(), '"', '""') || '".' || $relation)
+  FROM QUERY_TABLE('"' || REPLACE(CURRENT_DATABASE(), '"', '""') || '".' || $relation) AS "rule_source"
 ), "rule_totals" AS (
   SELECT
     COUNT(*) AS "observed_value"
@@ -140,6 +145,7 @@ SELECT
   NOT (
     "rule_totals"."observed_value" < $min OR "rule_totals"."observed_value" > $max
   ) AS "passed",
+  "rule_totals"."observed_value" > 0 AS "has_sample",
   "rule_sample".*
 FROM "rule_totals"
 LEFT JOIN (
