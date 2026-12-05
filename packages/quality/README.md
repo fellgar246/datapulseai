@@ -27,3 +27,17 @@ load the directory's `*.yaml` files in filename order. The loader returns typed
 rule sets with resolved severities. It rejects duplicate IDs across the files
 being loaded. Errors raise `InvalidInputError` and identify the file, one-based
 line, and reason.
+
+## Compile and evaluate basic rules
+
+`compile_rule(TableRef.parse(dataset), rule, dialect=warehouse.dialect)` builds
+a parameterized DuckDB query for `not_null`, `unique`, `accepted_values`,
+`range`, `regex`, or `row_count`. The compiled rule exposes its SQL, bound
+parameters, and threshold. `compiled.evaluate(warehouse)` returns the observed
+value, whether the rule passed, and a sample of up to 20 rows from the same query.
+
+Column rules observe the number of failing rows. `unique` counts every row in a
+repeated non-null value group. `not_null` detects nulls and other column rules
+skip them. `regex` uses a substring match unless the pattern is anchored.
+`row_count` observes the whole-table count and samples table rows when a bound
+is violated. An empty table can fail a minimum count and yield an empty sample.

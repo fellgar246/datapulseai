@@ -568,6 +568,7 @@ dependencies = [
     { name = "datapulse-core" },
     { name = "pydantic" },
     { name = "pyyaml" },
+    { name = "sqlglot" },
 ]
 
 [package.metadata]
@@ -575,6 +576,7 @@ requires-dist = [
     { name = "datapulse-core", editable = "packages/core" },
     { name = "pydantic", specifier = ">=2.14.4" },
     { name = "pyyaml", specifier = ">=6.0.4" },
+    { name = "sqlglot", specifier = ">=30.38.0" },
 ]
 
 [[package]]
