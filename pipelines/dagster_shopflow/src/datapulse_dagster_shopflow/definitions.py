@@ -22,7 +22,8 @@ defs = Definitions(
                 ".".join(spec.key.path): spec.description
                 for assets in (*RAW_ASSETS, shopflow_dbt)
                 for spec in assets.specs
-            }
+            },
+            manifest_path=dbt_project.manifest_path,
         ),
         "payments_api_url": resources.payments_api_url,
         "landing_dir": resources.landing_dir,

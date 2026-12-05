@@ -8,7 +8,8 @@ set `severity` to `low`, `medium`, `high`, or `critical`. It otherwise inherits
 
 | Type | Fields |
 | --- | --- |
-| `not_null`, `unique` | `column` |
+| `not_null` | `column` |
+| `unique` | `column` as a single name or a list of names for a composite key |
 | `accepted_values` | `column`, nonempty `values` list of strings, numbers, or booleans |
 | `range` | `column`, numeric `min` and/or `max` |
 | `regex` | `column`, `pattern` |
@@ -36,7 +37,8 @@ parameters, and threshold. `compiled.evaluate(warehouse)` returns the observed
 value, whether the rule passed, and a sample of up to 20 rows from the same query.
 
 Column rules observe the number of failing rows. `unique` counts every row in a
-repeated non-null value group. `not_null` detects nulls and other column rules
+repeated non-null value group. Composite keys group rows by the column tuple,
+including null members. `not_null` detects nulls and other single-column rules
 skip them. `regex` uses a substring match unless the pattern is anchored.
 `row_count` observes the whole-table count and samples table rows when a bound
 is violated. An empty table can fail a minimum count and yield an empty sample.
@@ -70,3 +72,17 @@ produces an `error` result and the other rules continue. A failed check emits
 `check.failed` after `pipeline_run.completed` is published. Pending events stay
 with the run until Redis accepts them. Consumers can deduplicate retries using
 the check result ID.
+
+## Import generic dbt tests
+
+Dagster loads the dbt manifest when it registers the dataset catalog.
+`load_dbt_rules(path)` converts the built-in `not_null`, `unique`,
+`accepted_values`, and `relationships` tests into quality rule definitions.
+Relationships use the physical schema and alias of the resolved target.
+`unique` supports plain columns and composite `row(...)` keys.
+dbt warnings map to `medium` severity and dbt errors map to `high`.
+
+`import_dbt_rules(session, rules)` records those definitions with `origin="dbt"`
+using the manifest test IDs as stable keys. Reimporting an unchanged definition
+reuses its version. Dagster's `dbt build` runs the dbt tests. Custom macros,
+filtered tests, and tests with custom failure thresholds keep their dbt behavior.

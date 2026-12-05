@@ -1,10 +1,11 @@
 """Register datasets and persist materialization outcomes before publishing them."""
 
 import asyncio
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from datetime import datetime
+from pathlib import Path
 from typing import Any, cast
 from uuid import UUID
 
@@ -29,6 +30,7 @@ from datapulse_ingestion.contracts.validation import ContractReport
 from datapulse_profiling.profiler import TableProfile, profile_table
 from datapulse_profiling.repository import ProfileRepository
 from datapulse_profiling.segments import configured_dimensions
+from datapulse_quality.dbt_import import DbtRule, import_dbt_rules, load_dbt_rules
 from datapulse_quality.loader import load_rules
 from datapulse_quality.runner import QualityRunner
 
@@ -66,7 +68,9 @@ class PipelineMetadata:
         self._quality = quality or QualityRunner()
         self._queue_available = True
 
-    def register_datasets(self, datasets: Mapping[str, str | None]) -> None:
+    def register_datasets(
+        self, datasets: Mapping[str, str | None], *, dbt_rules: Sequence[DbtRule] = ()
+    ) -> None:
         rows: list[dict[str, str | None]] = []
         for node_id, description in sorted(datasets.items()):
             table = TableRef.parse(node_id)
@@ -84,6 +88,7 @@ class PipelineMetadata:
                 .values(rows)
                 .on_conflict_do_nothing(index_elements=[Dataset.node_id])
             )
+            import_dbt_rules(session, dbt_rules)
 
     def contract_policy(self, dataset: str) -> ContractPolicy:
         with session_scope(self._sessions) as session:
@@ -306,7 +311,9 @@ def _record_contract_failure(
     return None
 
 
-def pipeline_metadata_resource(datasets: Mapping[str, str | None]) -> ResourceDefinition:
+def pipeline_metadata_resource(
+    datasets: Mapping[str, str | None], *, manifest_path: Path | None = None
+) -> ResourceDefinition:
     @resource(required_resource_keys={"pipeline_db", "task_queue", "warehouse"})
     def pipeline_metadata(context: InitResourceContext) -> PipelineMetadata:
         metadata = PipelineMetadata(
@@ -315,7 +322,8 @@ def pipeline_metadata_resource(datasets: Mapping[str, str | None]) -> ResourceDe
             context.resources.warehouse,
             QualityRunner(load_rules()),
         )
-        metadata.register_datasets(datasets)
+        dbt_rules = load_dbt_rules(manifest_path) if manifest_path is not None else ()
+        metadata.register_datasets(datasets, dbt_rules=dbt_rules)
         return metadata
 
     return pipeline_metadata

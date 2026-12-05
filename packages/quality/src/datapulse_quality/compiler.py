@@ -159,14 +159,14 @@ def _failing_rows(
     match rule:
         case NotNullRule(column=name):
             return rows.where(exp.Is(this=exp.column(name), expression=exp.Null()))
-        case UniqueRule(column=name):
-            column = exp.column(name)
-            duplicate_count = exp.Window(
-                this=exp.Count(this=exp.Star()), partition_by=[column.copy()]
+        case UniqueRule(column=key):
+            columns = (
+                [exp.column(name) for name in key] if isinstance(key, list) else [exp.column(key)]
             )
-            return rows.where(exp.Is(this=column, expression=exp.Null()).not_()).qualify(
-                exp.GT(this=duplicate_count, expression=exp.Literal.number(1))
-            )
+            if isinstance(key, str):
+                rows = rows.where(exp.Is(this=columns[0].copy(), expression=exp.Null()).not_())
+            duplicate_count = exp.Window(this=exp.Count(this=exp.Star()), partition_by=columns)
+            return rows.qualify(exp.GT(this=duplicate_count, expression=exp.Literal.number(1)))
         case AcceptedValuesRule(column=name, values=values):
             keys = [f"value_{index}" for index in range(len(values))]
             params.update(zip(keys, values, strict=True))

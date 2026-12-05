@@ -215,6 +215,25 @@ def test_simulator_raw_and_dbt_build(
                 )
             ).all()
             assert len(check_rows) == 10
+            imported = session.execute(
+                select(QualityRule, Dataset.node_id)
+                .join(Dataset)
+                .where(QualityRule.origin == "dbt")
+            ).all()
+            assert len(imported) == 56
+            assert all(rule.version == 1 for rule, _ in imported)
+            assert {rule.rule_type for rule, _ in imported} == {
+                "not_null",
+                "unique",
+                "accepted_values",
+                "referential",
+            }
+            assert any(
+                name == "marts.daily_revenue"
+                and rule.rule_type == "unique"
+                and rule.definition["column"] == ["date", "country", "currency"]
+                for rule, name in imported
+            )
             observed = {(key, run_id): check for check, key, run_id in check_rows}
             reconciliation = "daily_revenue_order_count_reconciles"
             assert observed[reconciliation, result.run_id].status == "passed"

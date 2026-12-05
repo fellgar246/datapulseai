@@ -8,7 +8,9 @@ from pydantic import (
     ConfigDict,
     Field,
     FiniteFloat,
+    PlainValidator,
     StringConstraints,
+    TypeAdapter,
     ValidationInfo,
     field_validator,
     model_validator,
@@ -36,9 +38,18 @@ def _reference(value: str) -> str:
 type NonBlank = Annotated[str, StringConstraints(pattern=r"\S")]
 type DatasetName = Annotated[str, AfterValidator(_table)]
 type ColumnName = Annotated[str, AfterValidator(_column)]
+type ColumnList = Annotated[list[ColumnName], Field(min_length=1)]
 type ColumnReference = Annotated[str, AfterValidator(_reference)]
 type Duration = Annotated[str, StringConstraints(pattern=r"^[1-9][0-9]*[smhd]$")]
 type Scalar = str | bool | int | FiniteFloat
+
+_COLUMN = TypeAdapter(ColumnName)
+_COLUMN_LIST = TypeAdapter(ColumnList)
+
+
+def _unique_key(value: object) -> str | list[str]:
+    adapter = _COLUMN_LIST if isinstance(value, list) else _COLUMN
+    return adapter.validate_python(value, strict=True)
 
 
 class _Spec(BaseModel):
@@ -58,8 +69,12 @@ class NotNullRule(_ColumnRule):
     type: Literal["not_null"]
 
 
-class UniqueRule(_ColumnRule):
+class UniqueRule(_Rule):
     type: Literal["unique"]
+    column: Annotated[
+        ColumnName | ColumnList,
+        PlainValidator(_unique_key, json_schema_input_type=ColumnName | ColumnList),
+    ]
 
 
 class AcceptedValuesRule(_ColumnRule):

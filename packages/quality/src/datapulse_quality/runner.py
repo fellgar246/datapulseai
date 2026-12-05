@@ -14,6 +14,7 @@ from datapulse_core.db.tables import CheckResult, PipelineRun, QualityRule
 from datapulse_core.errors import ConfigurationError, InvalidInputError
 from datapulse_core.interfaces import TableRef, Warehouse
 from datapulse_quality.compiler import SAMPLE_LIMIT, compile_rule
+from datapulse_quality.registry import stage_rule_version
 from datapulse_quality.schema import Rule, RuleSet
 
 _SAMPLES = TypeAdapter(
@@ -60,24 +61,9 @@ def _register_rule(session: Session, run: PipelineRun, rule: Rule) -> QualityRul
         .order_by(QualityRule.version.desc())
         .limit(1)
     )
-    definition = rule.model_dump(mode="json")
-    if latest is not None:
-        if latest.origin != "yaml" or latest.dataset_id != run.dataset_id:
-            raise ConfigurationError(f"YAML rule ID {rule.id!r} is already registered elsewhere")
-        if latest.definition == definition:
-            return latest
-    registered = QualityRule(
-        dataset_id=run.dataset_id,
-        rule_key=rule.id,
-        version=latest.version + 1 if latest is not None else 1,
-        origin="yaml",
-        rule_type=rule.type,
-        severity=rule.severity,
-        definition=definition,
-        is_enabled=latest.is_enabled if latest is not None else True,
-    )
-    session.add(registered)
-    session.flush()
+    registered = stage_rule_version(session, run.dataset_id, rule, latest, origin="yaml")
+    if registered is not latest:
+        session.flush()
     return registered
 
 
