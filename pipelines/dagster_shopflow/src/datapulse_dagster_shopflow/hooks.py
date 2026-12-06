@@ -14,17 +14,20 @@ from sqlalchemy import Engine, func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
+from datapulse_anomaly.config import AnomalyConfig
+from datapulse_anomaly.engine import observe_anomalies
 from datapulse_core.db.session import create_session_factory, session_scope
-from datapulse_core.db.tables import CheckResult, Dataset, PipelineRun, QualityRule
+from datapulse_core.db.tables import Anomaly, CheckResult, Dataset, PipelineRun, QualityRule
 from datapulse_core.errors import ConfigurationError, DependencyUnavailableError, NotFoundError
 from datapulse_core.events import (
     CompletionStatus,
+    publish_anomaly_detected,
     publish_check_failed,
     publish_pipeline_run_completed,
 )
 from datapulse_core.interfaces import TableRef, TaskQueue, Warehouse
 from datapulse_core.logging import get_logger
-from datapulse_core.models import Severity
+from datapulse_core.models import AnomalyKind, Severity
 from datapulse_ingestion.contracts import ContractPolicy
 from datapulse_ingestion.contracts.validation import ContractReport
 from datapulse_profiling.profiler import TableProfile, profile_table
@@ -37,6 +40,7 @@ from datapulse_quality.runner import QualityRunner
 _logger = get_logger(__name__)
 PROFILE_AS_OF_TAG = "profile_as_of"
 _PENDING_CHECK_FAILURES = "pending_check_failures"
+_PENDING_ANOMALY_DETECTIONS = "pending_anomaly_detections"
 _COMPLETION_PUBLISHED = "completion_published"
 
 
@@ -165,6 +169,8 @@ class PipelineMetadata:
 
         table = TableRef.parse(outcome.dataset)
         as_of = outcome.profile_as_of or outcome.finished_at
+        dimensions = configured_dimensions(settings, outcome.dataset)
+        config = AnomalyConfig.from_settings(settings, outcome.dataset)
         with self._warehouse() as warehouse:
             try:
                 columns = warehouse.get_schema(table)
@@ -172,6 +178,7 @@ class PipelineMetadata:
                 # An incremental raw load can succeed without creating a table on its first tick.
                 if table.schema != "raw" or outcome.row_count != 0:
                     raise
+                columns = []
                 profile = TableProfile(0, None)
             else:
                 profile = profile_table(
@@ -179,18 +186,29 @@ class PipelineMetadata:
                     table,
                     columns,
                     as_of=as_of,
-                    segment_dimensions=configured_dimensions(settings, outcome.dataset),
+                    segment_dimensions=dimensions,
                 )
                 if outcome.row_count is None:
                     run.row_count = profile.row_count
                 repository.record_schema(run, columns)
             repository.add(run, profile)
+            opened = observe_anomalies(
+                session,
+                run,
+                table,
+                warehouse,
+                profile,
+                columns,
+                dimensions=dimensions,
+                config=config,
+            )
+            _stage_anomaly_detections(session, run, opened)
             return self._quality.on_pipeline_run_completed(
                 session, run, table, warehouse, as_of=as_of
             )
 
     def publish_pending(self) -> None:
-        """Relay committed completion and check events, acknowledging each separately."""
+        """Relay committed completion and signal events, acknowledging each separately."""
         if not self._queue_available:
             return
         for _ in range(100):
@@ -224,29 +242,60 @@ class PipelineMetadata:
                     status=cast(CompletionStatus, run.status),
                 )
             )
-            if run.details.get(_PENDING_CHECK_FAILURES):
+            if _signals_pending(run.details):
                 run.details = {**run.details, _COMPLETION_PUBLISHED: True}
             else:
                 run.completion_pending = False
             return
 
         details = dict(run.details)
-        pending, *remaining = details.pop(_PENDING_CHECK_FAILURES)
-        asyncio.run(
-            publish_check_failed(
-                self._queue,
-                check_result_id=UUID(pending["check_result_id"]),
-                rule_id=UUID(pending["rule_id"]),
-                dataset=dataset,
-                severity=cast(Severity, pending["severity"]),
-            )
+        key = (
+            _PENDING_CHECK_FAILURES
+            if details.get(_PENDING_CHECK_FAILURES)
+            else _PENDING_ANOMALY_DETECTIONS
         )
-        if remaining:
-            details[_PENDING_CHECK_FAILURES] = remaining
+        pending, *remaining = details.pop(key)
+        if key == _PENDING_CHECK_FAILURES:
+            asyncio.run(
+                publish_check_failed(
+                    self._queue,
+                    check_result_id=UUID(pending["check_result_id"]),
+                    rule_id=UUID(pending["rule_id"]),
+                    dataset=dataset,
+                    severity=cast(Severity, pending["severity"]),
+                )
+            )
         else:
+            asyncio.run(
+                publish_anomaly_detected(
+                    self._queue,
+                    anomaly_id=UUID(pending["anomaly_id"]),
+                    dataset=dataset,
+                    kind=cast(AnomalyKind, pending["kind"]),
+                    score=pending["score"],
+                )
+            )
+        if remaining:
+            details[key] = remaining
+        if not _signals_pending(details):
             details.pop(_COMPLETION_PUBLISHED)
             run.completion_pending = False
         run.details = details
+
+
+def _signals_pending(details: Mapping[str, object]) -> bool:
+    return bool(details.get(_PENDING_CHECK_FAILURES) or details.get(_PENDING_ANOMALY_DETECTIONS))
+
+
+def _stage_anomaly_detections(session: Session, run: PipelineRun, opened: list[Anomaly]) -> None:
+    if not opened:
+        return
+    session.flush()
+    pending = [
+        {"anomaly_id": str(anomaly.id), "kind": anomaly.kind, "score": anomaly.score}
+        for anomaly in opened
+    ]
+    run.details = {**run.details, _PENDING_ANOMALY_DETECTIONS: pending}
 
 
 def _stage_check_failures(session: Session, run: PipelineRun, checks: list[CheckResult]) -> None:

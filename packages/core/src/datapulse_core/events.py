@@ -4,7 +4,7 @@ from typing import Literal
 from uuid import UUID
 
 from datapulse_core.interfaces import TaskQueue
-from datapulse_core.models import Severity
+from datapulse_core.models import AnomalyKind, Severity
 
 type CompletionStatus = Literal["succeeded", "failed"]
 
@@ -41,4 +41,14 @@ async def publish_check_failed(
             "dataset": dataset,
             "severity": severity,
         },
+    )
+
+
+async def publish_anomaly_detected(
+    queue: TaskQueue, *, anomaly_id: UUID, dataset: str, kind: AnomalyKind, score: float
+) -> str:
+    """Enqueue a new episode. Consumers can deduplicate by anomaly ID."""
+    return await queue.enqueue(
+        "anomaly.detected",
+        {"anomaly_id": str(anomaly_id), "dataset": dataset, "kind": kind, "score": score},
     )

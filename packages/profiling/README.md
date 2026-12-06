@@ -57,3 +57,10 @@ the `before` and `after` column definitions where applicable.
 A probable rename pairs a removed and an added column with the same type and
 ordinal position. The first successful run with a materialized table establishes
 the baseline.
+
+## Samples for distribution comparisons
+
+`sample_numeric_columns()` reads a bounded sample through `Warehouse` and
+returns up to 128 finite values per numeric column. An optional ingestion
+window limits the sample to rows whose `_ingested_at` is within the run.
+Dagster records these samples with the run for distribution comparisons.

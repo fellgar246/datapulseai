@@ -4,6 +4,7 @@ import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time
+from math import isfinite
 
 from datapulse_core.interfaces import ColumnSchema, TableRef, Warehouse
 from datapulse_profiling.segments import DEFAULT_SEGMENT_DIMENSIONS, SegmentVolume, segment_volumes
@@ -30,6 +31,9 @@ _TEMPORAL_TYPES = frozenset(
     {"DATE", "TIMESTAMP", "TIMESTAMP WITH TIME ZONE", "TIMESTAMP_S", "TIMESTAMP_MS", "TIMESTAMP_NS"}
 )
 _DECIMAL_TYPE = re.compile(r"DECIMAL\(\d+,\s*\d+\)")
+_DISTRIBUTION_SAMPLE_SIZE = 128
+
+type IngestionWindow = tuple[datetime, datetime]
 
 
 @dataclass(frozen=True, slots=True)
@@ -54,6 +58,7 @@ def profile_table(
     *,
     as_of: datetime,
     segment_dimensions: Sequence[str] = DEFAULT_SEGMENT_DIMENSIONS,
+    ingested_during: IngestionWindow | None = None,
 ) -> TableProfile:
     """Measure a table as of an aware timestamp using its known catalog schema."""
     if as_of.utcoffset() is None:
@@ -76,7 +81,7 @@ def profile_table(
             "null_pct": f"100.0 * (count(*) - count({identifier})) / nullif(count(*), 0)",
             "distinct_count": f"count(distinct {identifier})",
         }
-        if column.data_type in _NUMERIC_TYPES or _DECIMAL_TYPE.fullmatch(column.data_type):
+        if _is_numeric(column):
             # Keep non-finite source values in the counts and out of numeric statistics.
             value = f"try_cast({identifier} as double)"
             finite = f"filter (where isfinite({value}))"
@@ -92,14 +97,8 @@ def profile_table(
         expressions.extend(aggregates.values())
         metrics.extend((column.name, metric) for metric in aggregates)
 
-    relation = f"{_quote(table.schema)}.{_quote(table.name)}"
-    # Include the current catalog in case its name also belongs to a schema.
-    [row] = warehouse.query(
-        f"""select {", ".join(expressions)}
-            from query_table('"' || replace(current_database(), '"', '""') || '".' || $relation)
-        """,
-        {"relation": relation},
-    ).rows
+    source, params = _profile_source(table, ingested_during)
+    [row] = warehouse.query(f"select {', '.join(expressions)} {source}", params).rows
     row_count, latest_at, *values = row
     histogram_count = len(dimensions)
     return TableProfile(
@@ -111,6 +110,54 @@ def profile_table(
         ),
         segment_volumes(dimensions, values[:histogram_count]),
     )
+
+
+def sample_numeric_columns(
+    warehouse: Warehouse,
+    table: TableRef,
+    columns: Sequence[ColumnSchema],
+    *,
+    ingested_during: IngestionWindow | None = None,
+) -> dict[str, list[float]]:
+    """Collect a bounded row sample for distribution comparisons across runs."""
+    numeric = [column.name for column in columns if _is_numeric(column)]
+    if not numeric:
+        return {}
+    projections = ", ".join(f"try_cast({_quote(name)} as double)" for name in numeric)
+    source, params = _profile_source(table, ingested_during)
+    rows = warehouse.query(
+        f"select * from (select {projections} {source}) "
+        f"using sample reservoir ({_DISTRIBUTION_SAMPLE_SIZE} rows) repeatable (42)",
+        params,
+        limit=_DISTRIBUTION_SAMPLE_SIZE,
+    ).rows
+    samples: dict[str, list[float]] = {name: [] for name in numeric}
+    for row in rows:
+        for name, value in zip(numeric, row, strict=True):
+            if value is not None and isfinite(value):
+                samples[name].append(float(value))
+    return samples
+
+
+def _is_numeric(column: ColumnSchema) -> bool:
+    return (
+        column.data_type in _NUMERIC_TYPES or _DECIMAL_TYPE.fullmatch(column.data_type) is not None
+    )
+
+
+def _profile_source(
+    table: TableRef, ingested_during: IngestionWindow | None
+) -> tuple[str, dict[str, str | datetime]]:
+    # Include the current catalog in case its name also belongs to a schema.
+    source = (
+        "from query_table('\"' || replace(current_database(), '\"', '\"\"') || '\".' || $relation)"
+    )
+    params: dict[str, str | datetime] = {"relation": f"{_quote(table.schema)}.{_quote(table.name)}"}
+    if ingested_during is not None:
+        start, end = ingested_during
+        source += " where _ingested_at >= $start and _ingested_at <= $end"
+        params.update(start=start, end=end)
+    return source, params
 
 
 def _quote(identifier: str) -> str:

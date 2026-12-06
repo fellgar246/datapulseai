@@ -144,10 +144,11 @@ def test_completion_persists_schema_diffs_and_keeps_the_original_observation_on_
             failed_run = session.get_one(PipelineRun, failed_id)
             changed_run = session.get_one(PipelineRun, changed_id)
             repeated_run = session.get_one(PipelineRun, repeated_id)
-            assert first_run.details == {
-                "schema_snapshot": [asdict(column) for column in initial_columns],
-                "schema_diff": [],
-            }
+            assert first_run.details["schema_snapshot"] == [
+                asdict(column) for column in initial_columns
+            ]
+            assert first_run.details["schema_diff"] == []
+            assert "schema_baseline_run_id" not in first_run.details
             assert first_run.schema_hash == schema_hash(
                 (column.name, column.data_type) for column in initial_columns
             )

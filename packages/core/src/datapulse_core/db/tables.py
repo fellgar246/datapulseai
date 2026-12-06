@@ -287,6 +287,7 @@ class Anomaly(UUIDPrimaryKeyMixin, TimestampedMixin, Base):
         one_of("severity", SEVERITIES),
         one_of("status", ("open", "resolved")),
         Index(None, "dataset_id", "column_name", "kind", "status"),
+        Index(None, "dataset_id", "last_run_id"),
     )
 
     dataset_id: Mapped[uuid.UUID] = mapped_column(_fk("datasets.id"))
@@ -301,6 +302,7 @@ class Anomaly(UUIDPrimaryKeyMixin, TimestampedMixin, Base):
     explanation: Mapped[str] = mapped_column(Text)
     first_run_id: Mapped[uuid.UUID] = mapped_column(_fk("pipeline_runs.id"))
     last_run_id: Mapped[uuid.UUID] = mapped_column(_fk("pipeline_runs.id"))
+    last_seen_tick: Mapped[int | None]
     occurrences: Mapped[int] = mapped_column(server_default=text("1"))
     incident_id: Mapped[uuid.UUID | None] = mapped_column(_fk("incidents.id", ondelete="SET NULL"))
 

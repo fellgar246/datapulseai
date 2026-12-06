@@ -6,7 +6,7 @@ import pytest
 
 from datapulse_core.interfaces import TableRef, Warehouse
 from datapulse_core.warehouse.duckdb import DuckDBWarehouse
-from datapulse_profiling.profiler import TableProfile, profile_table
+from datapulse_profiling.profiler import TableProfile, profile_table, sample_numeric_columns
 
 pytestmark = pytest.mark.unit
 
@@ -70,6 +70,40 @@ def test_empty_and_all_null_columns() -> None:
     undefined_amount = {"min": None, "max": None, "mean": None, "p50": None, "p95": None}
     assert _metrics(empty, "amount") == {"distinct_count": 0, "null_pct": None} | undefined_amount
     assert _metrics(all_null, "amount") == {"distinct_count": 0, "null_pct": 100} | undefined_amount
+
+
+def test_distribution_sample_is_bounded_to_the_selected_ingestion_window() -> None:
+    with DuckDBWarehouse() as warehouse:
+        warehouse.execute("create schema raw")
+        warehouse.execute(
+            'create table raw.orders ("order amount" double, country varchar, '
+            "_ingested_at timestamptz)"
+        )
+        warehouse.execute(
+            "insert into raw.orders select 99, 'BR', $before from range(500)",
+            {"before": AS_OF - timedelta(hours=2)},
+        )
+        warehouse.execute(
+            "insert into raw.orders select 10, 'MX', $during from range(500)", {"during": AS_OF}
+        )
+        warehouse.execute("insert into raw.orders values ('inf', 'MX', $during)", {"during": AS_OF})
+        columns = warehouse.get_schema(TABLE)
+        window = (AS_OF - timedelta(minutes=1), AS_OF + timedelta(minutes=1))
+        sample = sample_numeric_columns(warehouse, TABLE, columns, ingested_during=window)
+        assert len(sample["order amount"]) in (127, 128)
+        assert set(sample["order amount"]) == {10.0}
+        assert sample_numeric_columns(warehouse, TABLE, columns[1:]) == {}
+        assert sample_numeric_columns(
+            warehouse,
+            TABLE,
+            columns,
+            ingested_during=(AS_OF + timedelta(hours=1), AS_OF + timedelta(hours=2)),
+        ) == {"order amount": []}
+        snapshot = profile_table(warehouse, TABLE, columns, as_of=AS_OF, ingested_during=window)
+        assert snapshot.row_count == 501
+        assert [(item.segment, item.row_count) for item in snapshot.segment_volumes] == [
+            ("country=MX", 501)
+        ]
 
 
 def test_non_finite_values_are_counted_and_do_not_affect_numeric_statistics() -> None:

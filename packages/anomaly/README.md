@@ -23,8 +23,8 @@ When MAD is zero, any departure from the median triggers a detection with a
 score equal to the threshold. Both `window_size` and `threshold` are keyword
 arguments.
 
-The detectors return a `Detection` or `None`. Callers control persistence,
-dataset warm-up, and grouping across runs.
+The detectors return a `Detection` or `None`. The anomaly engine applies dataset
+settings, records episodes and stages events through the pipeline.
 
 ## Seasonal volume
 
@@ -74,3 +74,30 @@ The reference uses up to 24 prior runs and requires at least three usable
 counts. A segment with a positive reference median gets a `segment_volume`
 detection when its count falls at least 50% below that median, even if the
 total stays stable. The window size and drop threshold are configurable.
+
+## Run the anomaly engine
+
+Dagster observes successful runs in the transaction that records profiles and
+quality checks. Set `warmup_runs` in `datasets.settings` to choose how many
+prior successful profiled runs are required for statistical detections. The
+default is 24. Schema changes are eligible during warm-up. Each statistical
+detector also needs enough observations for its own reference window.
+
+Set `anomaly_sensitivity` to a positive number to divide the statistical score
+thresholds by that amount. The default is `1.0`. Larger values make the engine
+more sensitive. The segment threshold is capped at a 100% drop. Schema changes
+are recorded at high severity. Statistical detections use medium severity.
+
+The engine stores at most 128 finite sampled values per numeric column per run
+in the run details. Distribution checks compare those values with samples from
+up to 24 prior runs. On incremental raw tables with `_ingested_at`, the engine
+samples and counts segments within the run's ingestion window. Other tables
+use the materialized table. A segment is compared only across runs that profiled
+that dimension with the same scope. Seasonal volume uses the recorded run
+row count and simulator tick.
+
+An open episode extends when the same dataset, column, kind and segment recur
+in the next recorded run. Its `last_run_id`, `last_seen_tick`, `occurrences` and
+latest evidence move forward. A new episode stages `anomaly.detected` after
+`pipeline_run.completed` and any `check.failed` events. The relay retries pending
+events from PostgreSQL. Consumers can deduplicate delivery by `anomaly_id`.

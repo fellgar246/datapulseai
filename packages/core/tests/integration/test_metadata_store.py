@@ -53,6 +53,7 @@ EXPECTED: dict[str, dict[str, set[str]]] = {
         "audit_log": {"SELECT", "INSERT"},
     },
     "datapulse_pipeline": {
+        "anomalies": {"SELECT", "INSERT", "UPDATE"},
         "pipeline_runs": {"SELECT", "INSERT", "UPDATE"},
         "profiles": {"SELECT", "INSERT"},
         "check_results": {"SELECT", "INSERT"},
