@@ -430,6 +430,16 @@ dev = [
 name = "datapulse-anomaly"
 version = "0.1.0"
 source = { editable = "packages/anomaly" }
+dependencies = [
+    { name = "datapulse-core" },
+    { name = "datapulse-profiling" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "datapulse-core", editable = "packages/core" },
+    { name = "datapulse-profiling", editable = "packages/profiling" },
+]
 
 [[package]]
 name = "datapulse-api"
