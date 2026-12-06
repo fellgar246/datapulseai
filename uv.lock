@@ -438,6 +438,7 @@ source = { editable = "packages/anomaly" }
 dependencies = [
     { name = "datapulse-core" },
     { name = "datapulse-profiling" },
+    { name = "scipy" },
     { name = "statsmodels" },
 ]
 
@@ -445,6 +446,7 @@ dependencies = [
 requires-dist = [
     { name = "datapulse-core", editable = "packages/core" },
     { name = "datapulse-profiling", editable = "packages/profiling" },
+    { name = "scipy", specifier = ">=1.18.1" },
     { name = "statsmodels", specifier = "==0.15.0" },
 ]
 

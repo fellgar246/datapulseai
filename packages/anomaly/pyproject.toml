@@ -3,7 +3,7 @@ name = "datapulse-anomaly"
 version = "0.1.0"
 description = "Anomaly detectors and lineage-aware incident grouping."
 requires-python = ">=3.12,<3.13"
-dependencies = ["datapulse-core", "datapulse-profiling", "statsmodels==0.15.0"]
+dependencies = ["datapulse-core", "datapulse-profiling", "scipy>=1.18.1", "statsmodels==0.15.0"]
 
 [tool.uv.sources]
 datapulse-core = { workspace = true }

@@ -46,3 +46,31 @@ is 4.5 in either direction.
 Set `period`, `window_size`, and `threshold` to customize the detector. A
 `volume` detection includes the expected and observed counts, the reference
 window, and the residual statistics.
+
+## Numeric distributions
+
+Pass numeric samples from the same column to `detect_distribution(current,
+reference, column=...)`. Use comparable samples from the current measurement
+and a prior reference window. Supply `reference_window=(start, end)` to record
+the time bounds. Each sample needs at least ten finite observations.
+
+The detector computes the population stability index (PSI) using cutoffs from
+the reference quantiles. The bins include values below and above the reference
+range, and a half-count per bin keeps shares positive. A detection requires PSI
+above the default threshold of 0.25 and a two-sided Kolmogorov–Smirnov test with
+p-value at or below 0.05. The p-value is nominal for data with ties. The
+detection records PSI as its score, both sample sizes, and the KS result.
+[SciPy KS test reference](https://docs.scipy.org/doc/scipy/reference/generated/scipy.stats.ks_2samp.html)
+
+## Segment volume
+
+Call `detect_segment_volume(current_total, history_totals, segment_points,
+segment=...)` with the dataset's total and segment `row_count` series. Use a
+key from `segment_key(dimension, value)` such as `country=BR` and pass totals
+for completed runs where that dimension was profiled. Segment rows join their
+totals by pipeline run ID. A segment absent in a profiled run has zero rows.
+
+The reference uses up to 24 prior runs and requires at least three usable
+counts. A segment with a positive reference median gets a `segment_volume`
+detection when its count falls at least 50% below that median, even if the
+total stays stable. The window size and drop threshold are configurable.

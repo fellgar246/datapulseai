@@ -6,6 +6,7 @@ from statistics import median
 from typing import Literal
 
 from datapulse_anomaly.detectors import Detection
+from datapulse_anomaly.detectors._history import preceding_points
 from datapulse_core.models import AnomalyKind
 from datapulse_profiling.repository import ProfilePoint
 
@@ -48,11 +49,7 @@ def detect_robust_z(
     if observed is None or not isfinite(observed):
         return None
 
-    cutoff = (current.measured_at, current.pipeline_run_id)
-    previous = sorted(
-        (point for point in history if (point.measured_at, point.pipeline_run_id) < cutoff),
-        key=lambda point: (point.measured_at, point.pipeline_run_id),
-    )[-window_size:]
+    previous = preceding_points(current, history, window_size)
     reference = [
         (point, value)
         for point in previous
