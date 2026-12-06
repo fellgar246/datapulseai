@@ -16,6 +16,7 @@ Shared foundations for every DataPulse AI package: configuration, structured log
 | `datapulse_core.testing` | `InMemoryNotifier` and `InlineTaskQueue` test doubles |
 | `datapulse_core.db.tables` | SQLAlchemy models of the metadata store |
 | `datapulse_core.db.session` | `create_db_engine()`, `create_session_factory()` and `session_scope()` |
+| `datapulse_core.incidents.service` | `IncidentService` for signal grouping, state changes and the incident timeline |
 
 ## Configuration
 
@@ -53,6 +54,7 @@ Raise a subclass of `DataPulseError` for every expected failure. The API turns i
 | `InvalidInputError` | `invalid_input` | 422 |
 | `NotFoundError` | `not_found` | 404 |
 | `ConflictError` | `conflict` | 409 |
+| `InvalidTransitionError` | `invalid_transition` | 409 |
 | `PermissionDeniedError` | `permission_denied` | 403 |
 | `DependencyUnavailableError` | `dependency_unavailable` | 503 |
 | `WarehouseError` | `warehouse_error` | 502 |
@@ -80,7 +82,7 @@ Each component connects with its own role and only gets the privileges it needs:
 | `datapulse_api` | Read and write all metadata; `audit_log` is insert-only |
 | `datapulse_agent` | Read-only access to the catalog, lineage, runs, profiles, quality, anomalies, incidents and knowledge base; no access to users, the audit log, approvals or plans. Sessions are read-only. |
 | `datapulse_executor` | Update remediation plans, read approvals, rules and datasets, append to the audit log |
-| `datapulse_pipeline` | Write pipeline runs, profiles, check results and lineage, register datasets and rules, and read the catalog and ShopFlow source schema `shopflow_src` |
+| `datapulse_pipeline` | Write runs, profiles, check results, anomalies and lineage. Register datasets and rules. Open incidents, update their severity, link check results and append timeline entries. Read the catalog and ShopFlow source schema `shopflow_src`. |
 | `datapulse_simulator` | Owns `shopflow_src`, the ShopFlow source tables, and `shopflow_api`, the store behind the payments API (no other role can see it); no access to the metadata |
 
 ```python
@@ -92,6 +94,26 @@ factory = create_session_factory(create_db_engine(get_settings().db_url))
 with session_scope(factory) as session:
     open_incidents = session.query(Incident).filter_by(status="open").all()
 ```
+
+## Incidents
+
+Dagster calls `IncidentService.record_run_signals(session, run)` before the
+transaction that saves the run and its signals commits. Open anomalies and
+failed checks qualify at or above `DATAPULSE_INCIDENT_MIN_SEVERITY`, which
+defaults to `medium`. The service links them to an active incident for the
+same dataset or opens one. It records severity increases on attachment and
+keeps existing links when a run is retried.
+
+Incident grouping uses the datasets of linked signals. The candidate root can
+change during investigation while the original signals remain attached. A
+resolved incident stays in the timeline, and a subsequent qualifying signal
+can open another incident.
+
+`IncidentService.transition()` validates the requested state and actor type
+against the current state under a row lock. Pass the caller's actor identifier
+and any transition details, such as a dismissal reason, in the payload.
+Openings, attachments and transitions append timestamped `incident_events`
+in the same transaction as their changes.
 
 ## Interfaces and adapters
 

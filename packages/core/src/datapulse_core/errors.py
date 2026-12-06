@@ -16,6 +16,7 @@ __all__ = [
     "DataPulseError",
     "DependencyUnavailableError",
     "InvalidInputError",
+    "InvalidTransitionError",
     "NotFoundError",
     "PermissionDeniedError",
     "QueryTimeoutError",
@@ -70,6 +71,12 @@ class ConflictError(DataPulseError):
 
     code = "conflict"
     status = 409
+
+
+class InvalidTransitionError(ConflictError):
+    """An incident cannot make the requested state transition."""
+
+    code = "invalid_transition"
 
 
 class PermissionDeniedError(DataPulseError):

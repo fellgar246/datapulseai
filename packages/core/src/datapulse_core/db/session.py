@@ -8,12 +8,13 @@ engine per connection URL (for example `settings.db_url` for the API or
 from collections.abc import Generator
 from contextlib import contextmanager
 from typing import Any
+from uuid import UUID
 
 from pydantic import SecretStr
-from sqlalchemy import Engine, create_engine
+from sqlalchemy import Engine, create_engine, func, select
 from sqlalchemy.orm import Session, sessionmaker
 
-__all__ = ["create_db_engine", "create_session_factory", "session_scope"]
+__all__ = ["create_db_engine", "create_session_factory", "lock_dataset", "session_scope"]
 
 
 def create_db_engine(url: SecretStr | str, **engine_options: Any) -> Engine:
@@ -34,6 +35,12 @@ def create_session_factory(engine: Engine) -> sessionmaker[Session]:
     returned from a unit of work without triggering lazy reloads.
     """
     return sessionmaker(bind=engine, expire_on_commit=False)
+
+
+def lock_dataset(session: Session, dataset_id: UUID) -> None:
+    """Serialize changes for one dataset until the current transaction finishes."""
+    lock_key = f"datapulse.profiling:{dataset_id}"
+    session.execute(select(func.pg_advisory_xact_lock(func.hashtextextended(lock_key, 0))))
 
 
 @contextmanager

@@ -57,6 +57,8 @@ EXPECTED: dict[str, dict[str, set[str]]] = {
         "pipeline_runs": {"SELECT", "INSERT", "UPDATE"},
         "profiles": {"SELECT", "INSERT"},
         "check_results": {"SELECT", "INSERT"},
+        "incidents": {"SELECT", "INSERT"},
+        "incident_events": {"SELECT", "INSERT"},
         "lineage_nodes": RW,
         "lineage_edges": RW,
         "datasets": {"SELECT", "INSERT"},
@@ -117,6 +119,23 @@ def test_role_privileges_match_the_expected_matrix(admin: Engine, role: str) -> 
                 actual[table] = granted
 
     assert actual == EXPECTED[role]
+
+
+@pytest.mark.parametrize(
+    ("table", "writable"),
+    [("check_results", {"incident_id", "updated_at"}), ("incidents", {"severity", "updated_at"})],
+)
+def test_pipeline_can_only_update_incident_association_and_severity_columns(
+    admin: Engine, table: str, writable: set[str]
+) -> None:
+    query = text("select has_column_privilege('datapulse_pipeline', :table, :column, 'UPDATE')")
+    with admin.connect() as connection:
+        actual = {
+            column.name
+            for column in Base.metadata.tables[table].columns
+            if connection.scalar(query, {"table": table, "column": column.name})
+        }
+    assert actual == writable
 
 
 @pytest.mark.parametrize("table", ["users", "audit_log"])

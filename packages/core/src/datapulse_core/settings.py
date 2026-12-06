@@ -29,9 +29,11 @@ from datapulse_core.errors import ConfigurationError
 from datapulse_core.models import Severity
 
 __all__ = [
+    "IncidentSettings",
     "Settings",
     "ShopFlowSettings",
     "get_settings",
+    "load_incident_settings",
     "load_settings",
     "load_shopflow_settings",
 ]
@@ -77,7 +79,14 @@ class _DataPulseSettings(BaseSettings):
         return f"{ENV_PREFIX}{field_name.upper()}"
 
 
-class ShopFlowSettings(_DataPulseSettings):
+class IncidentSettings(_DataPulseSettings):
+    """Configuration shared by processes that register incident signals."""
+
+    incident_min_severity: Severity = "medium"
+    """Lowest severity that opens or attaches to an incident."""
+
+
+class ShopFlowSettings(IncidentSettings):
     """Configuration used to ingest data from ShopFlow."""
 
     db_pipeline_url: PostgresUrl
@@ -141,8 +150,6 @@ class Settings(ShopFlowSettings):
 
     embeddings_provider: EmbeddingsProviderName = "local"
 
-    incident_min_severity: Severity = "medium"
-    """Lowest severity that opens an incident."""
     incident_group_window_ticks: PositiveInt = 3
     """Pipeline ticks within which related anomalies are grouped into one incident."""
 
@@ -180,6 +187,11 @@ def load_settings(env_file: str | Path | None = ".env") -> Settings:
 def load_shopflow_settings(env_file: str | Path | None = ".env") -> ShopFlowSettings:
     """Load only the settings needed by the ShopFlow ingestion pipeline."""
     return _load_settings(ShopFlowSettings, env_file)
+
+
+def load_incident_settings(env_file: str | Path | None = ".env") -> IncidentSettings:
+    """Load incident settings independently of application credentials."""
+    return _load_settings(IncidentSettings, env_file)
 
 
 @lru_cache(maxsize=1)

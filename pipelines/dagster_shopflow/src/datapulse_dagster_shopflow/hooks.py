@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 
 from datapulse_anomaly.config import AnomalyConfig
 from datapulse_anomaly.engine import observe_anomalies
-from datapulse_core.db.session import create_session_factory, session_scope
+from datapulse_core.db.session import create_session_factory, lock_dataset, session_scope
 from datapulse_core.db.tables import Anomaly, CheckResult, Dataset, PipelineRun, QualityRule
 from datapulse_core.errors import ConfigurationError, DependencyUnavailableError, NotFoundError
 from datapulse_core.events import (
@@ -25,9 +25,11 @@ from datapulse_core.events import (
     publish_check_failed,
     publish_pipeline_run_completed,
 )
+from datapulse_core.incidents.service import IncidentService
 from datapulse_core.interfaces import TableRef, TaskQueue, Warehouse
 from datapulse_core.logging import get_logger
 from datapulse_core.models import AnomalyKind, Severity
+from datapulse_core.settings import load_incident_settings
 from datapulse_ingestion.contracts import ContractPolicy
 from datapulse_ingestion.contracts.validation import ContractReport
 from datapulse_profiling.profiler import TableProfile, profile_table
@@ -65,11 +67,14 @@ class PipelineMetadata:
         queue: TaskQueue,
         warehouse: Callable[[], AbstractContextManager[Warehouse]],
         quality: QualityRunner | None = None,
+        *,
+        incidents: IncidentService | None = None,
     ) -> None:
         self._sessions = create_session_factory(engine)
         self._queue = queue
         self._warehouse = warehouse
         self._quality = quality or QualityRunner()
+        self._incidents = incidents or IncidentService()
         self._queue_available = True
 
     def register_datasets(
@@ -109,12 +114,7 @@ class PipelineMetadata:
             dataset_id, settings = session.execute(
                 select(Dataset.id, Dataset.settings).where(Dataset.node_id == outcome.dataset)
             ).one()
-            if outcome.status == "succeeded":
-                # Serialize observations of the same dataset through their commit.
-                lock_key = f"datapulse.profiling:{dataset_id}"
-                session.execute(
-                    select(func.pg_advisory_xact_lock(func.hashtextextended(lock_key, 0)))
-                )
+            lock_dataset(session, dataset_id)
             metrics = {
                 "tick": outcome.tick,
                 "status": outcome.status,
@@ -152,6 +152,7 @@ class PipelineMetadata:
             if outcome.status == "succeeded":
                 checks.extend(self._observe_completed(session, run, outcome, settings))
             _stage_check_failures(session, run, checks)
+            self._incidents.record_run_signals(session, run)
         self.publish_pending()
         return run.id
 
@@ -370,6 +371,7 @@ def pipeline_metadata_resource(
             context.resources.task_queue,
             context.resources.warehouse,
             QualityRunner(load_rules()),
+            incidents=IncidentService(load_incident_settings().incident_min_severity),
         )
         dbt_rules = load_dbt_rules(manifest_path) if manifest_path is not None else ()
         metadata.register_datasets(datasets, dbt_rules=dbt_rules)

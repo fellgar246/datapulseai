@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from datapulse_core.errors import ConfigurationError
-from datapulse_core.settings import Settings, load_settings
+from datapulse_core.settings import Settings, load_incident_settings, load_settings
 
 REQUIRED_ENV = {
     "DATAPULSE_DB_URL": "postgresql+psycopg://api:secret@localhost:5432/datapulse",
@@ -83,6 +83,15 @@ def test_parses_typed_overrides(required_env: pytest.MonkeyPatch) -> None:
     assert settings.db_simulator_url is not None
     assert "pw" not in repr(settings.db_simulator_url)
     assert settings.landing_dir == Path("/tmp/landing")
+
+
+@pytest.mark.unit
+def test_loads_the_incident_threshold_without_connection_settings(
+    clean_env: pytest.MonkeyPatch,
+) -> None:
+    assert load_incident_settings(env_file=None).incident_min_severity == "medium"
+    clean_env.setenv("DATAPULSE_INCIDENT_MIN_SEVERITY", "high")
+    assert load_incident_settings(env_file=None).incident_min_severity == "high"
 
 
 @pytest.mark.unit

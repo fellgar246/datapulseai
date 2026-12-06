@@ -8,7 +8,15 @@ import pytest
 from sqlalchemy import Engine, select, update
 from sqlalchemy.orm import Session
 
-from datapulse_core.db.tables import Anomaly, Dataset, PipelineRun, Profile
+from datapulse_core.db.tables import (
+    Anomaly,
+    CheckResult,
+    Dataset,
+    Incident,
+    IncidentEvent,
+    PipelineRun,
+    Profile,
+)
 from datapulse_core.errors import DependencyUnavailableError
 from datapulse_core.testing import InlineTaskQueue
 from datapulse_core.testing.postgres import Database
@@ -114,6 +122,22 @@ def test_schema_is_detected_while_statistics_are_in_warmup(
                 "score": 1.0,
             }
         ]
+        with Session(engine) as session:
+            assert episode.incident_id is not None
+            incident = session.get_one(Incident, episode.incident_id)
+            check = session.scalars(
+                select(CheckResult).where(CheckResult.pipeline_run_id == changed_run)
+            ).one()
+            assert check.status == "failed"
+            assert check.incident_id == incident.id
+            assert incident.severity == "high"
+            timeline = session.scalars(
+                select(IncidentEvent).where(IncidentEvent.incident_id == incident.id)
+            ).all()
+            assert {event.event_type for event in timeline} == {
+                "incident.opened",
+                "incident.signal_attached",
+            }
     finally:
         engine.dispose()
 
