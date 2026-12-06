@@ -25,3 +25,24 @@ arguments.
 
 The detectors return a `Detection` or `None`. Callers control persistence,
 dataset warm-up, and grouping across runs.
+
+## Seasonal volume
+
+Call `detect_volume(current, history)` with `ProfilePoint` observations of row
+count per tick for the same dataset. The default season is 24 hourly ticks and
+the rolling reference window spans up to 14 days. The detector requires three
+complete contiguous cycles immediately before the current tick. It uses the
+latest available profile per tick and ends the reference at a missing or
+invalid count.
+
+The detector fits robust STL to the prior counts after the Anscombe square-root
+transform for count data. It estimates the next tick from the median trend over
+the last cycle and the median seasonal component from the same phase of up to
+seven cycles. It compares the current residual against the median and MAD of
+the fitted residuals. The score uses a minimum dispersion of one in transformed
+units to account for ordinary Poisson count noise. The default score threshold
+is 4.5 in either direction.
+
+Set `period`, `window_size`, and `threshold` to customize the detector. A
+`volume` detection includes the expected and observed counts, the reference
+window, and the residual statistics.

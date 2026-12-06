@@ -19,6 +19,17 @@ _NORMAL_MAD_SCALE = 0.6744897501960817
 _MIN_REFERENCE_POINTS = 3
 
 
+def median_and_mad(values: Sequence[float]) -> tuple[float, float]:
+    """Return the center and median absolute deviation of a nonempty sample."""
+    center = median(values)
+    return center, median(abs(value - center) for value in values)
+
+
+def mad_z_score(deviation: float, mad: float, *, minimum_scale: float = 0.0) -> float:
+    """Scale an absolute deviation using MAD and an optional dispersion floor."""
+    return deviation / max(mad / _NORMAL_MAD_SCALE, minimum_scale)
+
+
 def detect_robust_z(
     current: ProfilePoint,
     history: Sequence[ProfilePoint],
@@ -50,8 +61,7 @@ def detect_robust_z(
     if len(reference) < _MIN_REFERENCE_POINTS:
         return None
 
-    center = median(value for _, value in reference)
-    mad = median(abs(value - center) for _, value in reference)
+    center, mad = median_and_mad([value for _, value in reference])
     deviation = abs(observed - center)
     if not mad:
         if not deviation:
@@ -59,7 +69,7 @@ def detect_robust_z(
         score = threshold
         reason = "the reference MAD is zero"
     else:
-        score = _NORMAL_MAD_SCALE * deviation / mad
+        score = mad_z_score(deviation, mad)
         if score < threshold:
             return None
         reason = f"robust z-score {score:.3g}, threshold {threshold:.3g}"
