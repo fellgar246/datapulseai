@@ -21,9 +21,13 @@ from datapulse_core.db.tables import Anomaly, CheckResult, Dataset, PipelineRun,
 from datapulse_core.errors import ConfigurationError, DependencyUnavailableError, NotFoundError
 from datapulse_core.events import (
     CompletionStatus,
+    anomaly_detected_event,
+    check_failed_event,
+    pipeline_run_completed_event,
     publish_anomaly_detected,
     publish_check_failed,
     publish_pipeline_run_completed,
+    stage_event,
 )
 from datapulse_core.incidents.service import IncidentService
 from datapulse_core.interfaces import TableRef, TaskQueue, Warehouse
@@ -142,7 +146,18 @@ class PipelineMetadata:
                     set_=updates,
                 ).returning(PipelineRun)
             ).one()
+            stage_event(
+                session,
+                pipeline_run_completed_event(
+                    pipeline_run_id=run.id,
+                    dataset=outcome.dataset,
+                    tick=outcome.tick,
+                    status=outcome.status,
+                ),
+                dedupe_key=f"pipeline_run.completed:{run.id}:{outcome.status}",
+            )
             checks: list[CheckResult] = []
+            opened: list[Anomaly] = []
             if contract is not None and contract.invalid_rows:
                 check = _record_contract_failure(
                     session, dataset_id, run.id, outcome.dataset, contract
@@ -150,8 +165,10 @@ class PipelineMetadata:
                 if check is not None:
                     checks.append(check)
             if outcome.status == "succeeded":
-                checks.extend(self._observe_completed(session, run, outcome, settings))
-            _stage_check_failures(session, run, checks)
+                observed_checks, opened = self._observe_completed(session, run, outcome, settings)
+                checks.extend(observed_checks)
+            _stage_check_failures(session, run, checks, outcome.dataset)
+            _stage_anomaly_detections(session, run, opened, outcome.dataset)
             self._incidents.record_run_signals(session, run)
         self.publish_pending()
         return run.id
@@ -162,11 +179,11 @@ class PipelineMetadata:
         run: PipelineRun,
         outcome: Materialization,
         settings: Mapping[str, object],
-    ) -> list[CheckResult]:
+    ) -> tuple[list[CheckResult], list[Anomaly]]:
         # The profile marks a run whose checks and observation were committed together.
         repository = ProfileRepository(session)
         if repository.has_profile(run.id):
-            return []
+            return [], []
 
         table = TableRef.parse(outcome.dataset)
         as_of = outcome.profile_as_of or outcome.finished_at
@@ -203,10 +220,10 @@ class PipelineMetadata:
                 dimensions=dimensions,
                 config=config,
             )
-            _stage_anomaly_detections(session, run, opened)
-            return self._quality.on_pipeline_run_completed(
+            checks = self._quality.on_pipeline_run_completed(
                 session, run, table, warehouse, as_of=as_of
             )
+        return checks, opened
 
     def publish_pending(self) -> None:
         """Relay committed completion and signal events, acknowledging each separately."""
@@ -288,29 +305,41 @@ def _signals_pending(details: Mapping[str, object]) -> bool:
     return bool(details.get(_PENDING_CHECK_FAILURES) or details.get(_PENDING_ANOMALY_DETECTIONS))
 
 
-def _stage_anomaly_detections(session: Session, run: PipelineRun, opened: list[Anomaly]) -> None:
+def _stage_anomaly_detections(
+    session: Session, run: PipelineRun, opened: list[Anomaly], dataset: str
+) -> None:
     if not opened:
         return
     session.flush()
-    pending = [
-        {"anomaly_id": str(anomaly.id), "kind": anomaly.kind, "score": anomaly.score}
-        for anomaly in opened
-    ]
+    pending: list[dict[str, object]] = []
+    for anomaly in opened:
+        event = anomaly_detected_event(
+            anomaly_id=anomaly.id,
+            dataset=dataset,
+            kind=cast(AnomalyKind, anomaly.kind),
+            score=anomaly.score,
+        )
+        stage_event(session, event)
+        pending.append({key: value for key, value in event.payload.items() if key != "dataset"})
     run.details = {**run.details, _PENDING_ANOMALY_DETECTIONS: pending}
 
 
-def _stage_check_failures(session: Session, run: PipelineRun, checks: list[CheckResult]) -> None:
+def _stage_check_failures(
+    session: Session, run: PipelineRun, checks: list[CheckResult], dataset: str
+) -> None:
     failed = [check for check in checks if check.status == "failed"]
     if failed:
         session.flush()
-        pending = [
-            {
-                "check_result_id": str(check.id),
-                "rule_id": str(check.rule_id),
-                "severity": check.severity,
-            }
-            for check in failed
-        ]
+        pending: list[dict[str, object]] = []
+        for check in failed:
+            event = check_failed_event(
+                check_result_id=check.id,
+                rule_id=check.rule_id,
+                dataset=dataset,
+                severity=cast(Severity, check.severity),
+            )
+            stage_event(session, event)
+            pending.append({key: value for key, value in event.payload.items() if key != "dataset"})
         run.details = {
             **run.details,
             _PENDING_CHECK_FAILURES: [*run.details.get(_PENDING_CHECK_FAILURES, []), *pending],

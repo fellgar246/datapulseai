@@ -17,6 +17,7 @@ Shared foundations for every DataPulse AI package: configuration, structured log
 | `datapulse_core.db.tables` | SQLAlchemy models of the metadata store |
 | `datapulse_core.db.session` | `create_db_engine()`, `create_session_factory()` and `session_scope()` |
 | `datapulse_core.incidents.service` | `IncidentService` for signal grouping, state changes and the incident timeline |
+| `datapulse_core.events` | Domain event constructors, the event bus, and the durable notification relay |
 
 ## Configuration
 
@@ -68,7 +69,7 @@ Codes are a public contract: add new subclasses for new cases instead of changin
 
 ## Metadata store
 
-The metadata store is Postgres 16 with pgvector. `datapulse_core.db.tables` defines its 20 tables; the schema itself is owned by the Alembic migrations in [`migrations/`](../../migrations), and a test checks that both stay in sync.
+The metadata store is Postgres 16 with pgvector. Alembic owns the schema and a test checks it against `datapulse_core.db.tables`. [Migrations](../../migrations)
 
 - Every table has a UUID v7 `id` and UTC `created_at` / `updated_at` columns.
 - Enumerated columns are `text` with CHECK constraints generated from `datapulse_core.models`, so adding a value is a constraint change rather than an `ALTER TYPE`.
@@ -82,7 +83,7 @@ Each component connects with its own role and only gets the privileges it needs:
 | `datapulse_api` | Read and write all metadata; `audit_log` is insert-only |
 | `datapulse_agent` | Read-only access to the catalog, lineage, runs, profiles, quality, anomalies, incidents and knowledge base; no access to users, the audit log, approvals or plans. Sessions are read-only. |
 | `datapulse_executor` | Update remediation plans, read approvals, rules and datasets, append to the audit log |
-| `datapulse_pipeline` | Write runs, profiles, check results, anomalies and lineage. Register datasets and rules. Open incidents, update their severity, link check results and append timeline entries. Read the catalog and ShopFlow source schema `shopflow_src`. |
+| `datapulse_pipeline` | Write runs, profiles, check results, anomalies and lineage. Register datasets and rules. Open incidents, update their severity, link check results and append timeline entries. Stage and acknowledge domain events. Read the catalog and ShopFlow source schema `shopflow_src`. |
 | `datapulse_simulator` | Owns `shopflow_src`, the ShopFlow source tables, and `shopflow_api`, the store behind the payments API (no other role can see it); no access to the metadata |
 
 ```python
@@ -115,6 +116,25 @@ and any transition details, such as a dismissal reason, in the payload.
 Openings, attachments and transitions append timestamped `incident_events`
 in the same transaction as their changes.
 
+## Domain event delivery
+
+Use the constructors in `datapulse_core.events` to build pipeline, check,
+anomaly, incident and remediation plan events with their required payloads.
+`stage_event(session, event)` writes the event to `domain_events` within the
+producer's transaction. Reusing the event ID or supplying a stable `dedupe_key`
+preserves the original envelope on retry. Dagster stages completion, check and
+anomaly events as it records a run. The incident service stages openings and
+status changes alongside the timeline entries.
+
+Dagster's dedicated domain event sensor dispatches committed events through an
+`EventBus`. `LogNotifier` writes a structured record. Set
+`DATAPULSE_EVENT_WEBHOOK_URL` to also send a JSON POST containing `name`,
+`payload`, `event_id` and `occurred_at`. The webhook uses `event_id` as its
+`Idempotency-Key` and retries a failed request three times with delays of
+0.25, 0.5 and 1 second. The relay records exhausted deliveries in the log and
+continues with the other notifiers and pending events. Consumers can deduplicate
+events after a relay restart by their event ID.
+
 ## Interfaces and adapters
 
 Domain code talks to the outside world only through the protocols in `datapulse_core.interfaces`. Adapters implement them and are wired in by the applications, so changing a provider means adding an adapter.
@@ -122,7 +142,7 @@ Domain code talks to the outside world only through the protocols in `datapulse_
 | Interface | Local adapter | Test double |
 |---|---|---|
 | `Warehouse` | `DuckDBWarehouse` | `DuckDBWarehouse()` in memory |
-| `Notifier` | — | `InMemoryNotifier` |
+| `Notifier` | `LogNotifier`, `WebhookNotifier` | `InMemoryNotifier` |
 | `TaskQueue` | — | `InlineTaskQueue` |
 
 `DuckDBWarehouse` adds the safety rails the rest of the platform relies on:

@@ -57,6 +57,7 @@ EXPECTED: dict[str, dict[str, set[str]]] = {
         "pipeline_runs": {"SELECT", "INSERT", "UPDATE"},
         "profiles": {"SELECT", "INSERT"},
         "check_results": {"SELECT", "INSERT"},
+        "domain_events": {"SELECT", "INSERT"},
         "incidents": {"SELECT", "INSERT"},
         "incident_events": {"SELECT", "INSERT"},
         "lineage_nodes": RW,

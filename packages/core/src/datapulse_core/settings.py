@@ -20,6 +20,7 @@ from pydantic import (
     HttpUrl,
     RedisDsn,
     SecretStr,
+    TypeAdapter,
     ValidationError,
     model_validator,
 )
@@ -29,10 +30,12 @@ from datapulse_core.errors import ConfigurationError
 from datapulse_core.models import Severity
 
 __all__ = [
+    "EventSettings",
     "IncidentSettings",
     "Settings",
     "ShopFlowSettings",
     "get_settings",
+    "load_event_settings",
     "load_incident_settings",
     "load_settings",
     "load_shopflow_settings",
@@ -58,6 +61,12 @@ def _require_postgres_url(value: SecretStr) -> SecretStr:
 
 
 PostgresUrl = Annotated[SecretStr, AfterValidator(_require_postgres_url)]
+_HTTP_URL = TypeAdapter(HttpUrl)
+
+
+def _require_http_url(value: SecretStr) -> SecretStr:
+    _HTTP_URL.validate_python(value.get_secret_value())
+    return value
 
 
 class _DataPulseSettings(BaseSettings):
@@ -86,6 +95,12 @@ class IncidentSettings(_DataPulseSettings):
     """Lowest severity that opens or attaches to an incident."""
 
 
+class EventSettings(_DataPulseSettings):
+    """Configuration for the domain event relay."""
+
+    event_webhook_url: Annotated[SecretStr, AfterValidator(_require_http_url)] | None = None
+
+
 class ShopFlowSettings(IncidentSettings):
     """Configuration used to ingest data from ShopFlow."""
 
@@ -106,7 +121,7 @@ class ShopFlowSettings(IncidentSettings):
     """Redis instance that backs the task queue."""
 
 
-class Settings(ShopFlowSettings):
+class Settings(ShopFlowSettings, EventSettings):
     """Validated DataPulse configuration. Instances are immutable."""
 
     env: Environment = "local"
@@ -192,6 +207,11 @@ def load_shopflow_settings(env_file: str | Path | None = ".env") -> ShopFlowSett
 def load_incident_settings(env_file: str | Path | None = ".env") -> IncidentSettings:
     """Load incident settings independently of application credentials."""
     return _load_settings(IncidentSettings, env_file)
+
+
+def load_event_settings(env_file: str | Path | None = ".env") -> EventSettings:
+    """Load relay settings independently of application credentials."""
+    return _load_settings(EventSettings, env_file)
 
 
 @lru_cache(maxsize=1)

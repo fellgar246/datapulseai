@@ -20,6 +20,7 @@ EXPECTED_TABLES = {
     "datasets",
     "doc_chunks",
     "documents",
+    "domain_events",
     "incident_events",
     "incidents",
     "lineage_edges",

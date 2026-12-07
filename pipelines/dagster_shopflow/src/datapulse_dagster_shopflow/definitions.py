@@ -7,16 +7,22 @@ from datapulse_dagster_shopflow import resources
 from datapulse_dagster_shopflow.assets.dbt import dbt_project, shopflow_dbt
 from datapulse_dagster_shopflow.assets.raw import RAW_ASSETS
 from datapulse_dagster_shopflow.hooks import pipeline_metadata_resource
-from datapulse_dagster_shopflow.schedules import raw_job, shopflow_job, simulator_tick_sensor
+from datapulse_dagster_shopflow.schedules import (
+    domain_event_sensor,
+    raw_job,
+    shopflow_job,
+    simulator_tick_sensor,
+)
 
 defs = Definitions(
     assets=[*RAW_ASSETS, shopflow_dbt],
     jobs=[raw_job, shopflow_job],
-    sensors=[simulator_tick_sensor],
+    sensors=[simulator_tick_sensor, domain_event_sensor],
     resources={
         "warehouse": resources.warehouse,
         "pipeline_db": resources.pipeline_db,
         "task_queue": resources.task_queue,
+        "event_bus": resources.event_bus,
         "pipeline_metadata": pipeline_metadata_resource(
             {
                 ".".join(spec.key.path): spec.description

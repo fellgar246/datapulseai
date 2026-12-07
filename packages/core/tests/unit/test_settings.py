@@ -5,7 +5,12 @@ from pathlib import Path
 import pytest
 
 from datapulse_core.errors import ConfigurationError
-from datapulse_core.settings import Settings, load_incident_settings, load_settings
+from datapulse_core.settings import (
+    Settings,
+    load_event_settings,
+    load_incident_settings,
+    load_settings,
+)
 
 REQUIRED_ENV = {
     "DATAPULSE_DB_URL": "postgresql+psycopg://api:secret@localhost:5432/datapulse",
@@ -92,6 +97,20 @@ def test_loads_the_incident_threshold_without_connection_settings(
     assert load_incident_settings(env_file=None).incident_min_severity == "medium"
     clean_env.setenv("DATAPULSE_INCIDENT_MIN_SEVERITY", "high")
     assert load_incident_settings(env_file=None).incident_min_severity == "high"
+
+
+@pytest.mark.unit
+def test_loads_an_optional_webhook_and_masks_the_url(clean_env: pytest.MonkeyPatch) -> None:
+    assert load_event_settings(env_file=None).event_webhook_url is None
+    clean_env.setenv("DATAPULSE_EVENT_WEBHOOK_URL", "https://events.test/private-path")
+    settings = load_event_settings(env_file=None)
+    assert settings.event_webhook_url is not None
+    assert settings.event_webhook_url.get_secret_value() == "https://events.test/private-path"
+    assert "private-path" not in repr(settings)
+    clean_env.setenv("DATAPULSE_EVENT_WEBHOOK_URL", "file:///private-path")
+    with pytest.raises(ConfigurationError, match="DATAPULSE_EVENT_WEBHOOK_URL") as raised:
+        load_event_settings(env_file=None)
+    assert "private-path" not in str(raised.value)
 
 
 @pytest.mark.unit

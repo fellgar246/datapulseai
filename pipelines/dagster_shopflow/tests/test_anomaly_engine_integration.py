@@ -5,6 +5,7 @@ from typing import Any
 from uuid import UUID
 
 import pytest
+from dagster import build_sensor_context
 from sqlalchemy import Engine, select, update
 from sqlalchemy.orm import Session
 
@@ -18,10 +19,13 @@ from datapulse_core.db.tables import (
     Profile,
 )
 from datapulse_core.errors import DependencyUnavailableError
-from datapulse_core.testing import InlineTaskQueue
+from datapulse_core.events import EventBus
+from datapulse_core.incidents.service import IncidentService
+from datapulse_core.testing import InlineTaskQueue, InMemoryNotifier
 from datapulse_core.testing.postgres import Database
 from datapulse_core.warehouse.duckdb import DuckDBWarehouse
 from datapulse_dagster_shopflow.hooks import Materialization, PipelineMetadata
+from datapulse_dagster_shopflow.schedules import domain_event_sensor
 from datapulse_quality.runner import QualityRunner
 from datapulse_quality.schema import NotNullRule, RuleSet
 
@@ -83,6 +87,7 @@ def test_schema_is_detected_while_statistics_are_in_warmup(
     dataset = "staging.anomaly_warmup_test"
     path = tmp_path / "warehouse.duckdb"
     engine = migrated.engine_for("datapulse_pipeline")
+    api = migrated.engine_for("datapulse_api")
     queue = InlineTaskQueue(require_handlers=False)
     required = NotNullRule(id="anomaly_warmup_region", type="not_null", column="region")
     quality = QualityRunner([RuleSet(dataset=dataset, rules=[required])])
@@ -138,7 +143,45 @@ def test_schema_is_detected_while_statistics_are_in_warmup(
                 "incident.opened",
                 "incident.signal_attached",
             }
+            incident_id = incident.id
+        with Session(api) as session, session.begin():
+            IncidentService().transition(
+                session, incident_id, "triaging", actor_type="system", actor="triage"
+            )
+
+        subscriber = InMemoryNotifier()
+        assert not subscriber.events
+        with build_sensor_context(
+            resources={"pipeline_db": engine, "event_bus": EventBus([subscriber])}
+        ) as context:
+            domain_event_sensor.evaluate_tick(context)
+            domain_event_sensor.evaluate_tick(context)
+        delivered = [
+            event
+            for event in subscriber.events
+            if event.payload.get("incident_id") == str(incident_id)
+        ]
+        assert [(event.name, event.payload) for event in delivered] == [
+            (
+                "incident.opened",
+                {"incident_id": str(incident_id), "severity": "high", "candidate_root": dataset},
+            ),
+            (
+                "incident.status_changed",
+                {
+                    "incident_id": str(incident_id),
+                    "from": "open",
+                    "to": "triaging",
+                    "actor": "triage",
+                },
+            ),
+        ]
+        names = [
+            event.name for event in subscriber.events if event.payload.get("dataset") == dataset
+        ]
+        assert names == ["pipeline_run.completed"] * 4 + ["check.failed", "anomaly.detected"]
     finally:
+        api.dispose()
         engine.dispose()
 
 

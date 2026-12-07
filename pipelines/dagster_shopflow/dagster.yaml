@@ -1,5 +1,8 @@
 concurrency:
   runs:
     max_concurrent_runs: 1
+sensors:
+  use_threads: true
+  num_workers: 2
 telemetry:
   enabled: false

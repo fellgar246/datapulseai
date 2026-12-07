@@ -31,6 +31,7 @@ from datapulse_core.db.base import Base, TimestampedMixin, UUIDPrimaryKeyMixin, 
 from datapulse_core.db.types import Vector
 from datapulse_core.models import (
     AnomalyKind,
+    EventName,
     IncidentStatus,
     RemediationAction,
     RootCauseCategory,
@@ -51,6 +52,7 @@ __all__ = [
     "DatasetColumn",
     "DocChunk",
     "Document",
+    "DomainEventRecord",
     "Incident",
     "IncidentEvent",
     "LineageEdge",
@@ -348,6 +350,23 @@ class IncidentEvent(UUIDPrimaryKeyMixin, TimestampedMixin, Base):
     from_status: Mapped[str | None] = mapped_column(Text)
     to_status: Mapped[str | None] = mapped_column(Text)
     payload: Mapped[dict[str, Any]] = mapped_column(server_default=text("'{}'::jsonb"))
+
+
+class DomainEventRecord(UUIDPrimaryKeyMixin, TimestampedMixin, Base):
+    """An event awaiting dispatch to the configured notifiers."""
+
+    __tablename__ = "domain_events"
+    __table_args__ = (
+        one_of("name", literal_values(EventName)),
+        UniqueConstraint("dedupe_key"),
+        Index(None, "occurred_at", "id", postgresql_where=text("dispatched_at IS NULL")),
+    )
+
+    name: Mapped[str] = mapped_column(Text)
+    payload: Mapped[dict[str, Any]]
+    occurred_at: Mapped[datetime]
+    dispatched_at: Mapped[datetime | None]
+    dedupe_key: Mapped[str | None] = mapped_column(Text)
 
 
 # --- Agents ------------------------------------------------------------------------

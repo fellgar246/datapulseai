@@ -18,6 +18,7 @@ from datapulse_core.db.tables import (
     PipelineRun,
 )
 from datapulse_core.errors import NotFoundError
+from datapulse_core.events import incident_opened_event, incident_status_changed_event, stage_event
 from datapulse_core.incidents.state_machine import ActorType, validate_transition
 from datapulse_core.models import IncidentStatus, Severity, literal_values
 
@@ -82,6 +83,14 @@ class IncidentService:
                 session.flush()
                 event_type, target = "incident.opened", "open"
                 payload["candidate_root"] = dataset
+                stage_event(
+                    session,
+                    incident_opened_event(
+                        incident_id=incident.id,
+                        severity=cast(Severity, incident.severity),
+                        candidate_root=dataset,
+                    ),
+                )
             else:
                 event_type, target = "incident.signal_attached", None
                 if _SEVERITY_RANK[signal.severity] > _SEVERITY_RANK[incident.severity]:
@@ -133,6 +142,12 @@ class IncidentService:
                 payload=dict(payload or {}),
                 created_at=now,
             )
+        )
+        stage_event(
+            session,
+            incident_status_changed_event(
+                incident_id=incident_id, previous=previous, target=target, actor=actor
+            ),
         )
         return incident
 

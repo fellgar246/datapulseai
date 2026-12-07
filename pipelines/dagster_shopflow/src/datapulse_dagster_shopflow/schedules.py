@@ -14,7 +14,10 @@ from dagster import (
     define_asset_job,  # pyright: ignore[reportUnknownVariableType]
     sensor,  # pyright: ignore[reportUnknownVariableType]
 )
+from sqlalchemy import Engine
 
+from datapulse_core.db.session import create_session_factory
+from datapulse_core.events import EventBus, dispatch_pending_events
 from datapulse_dagster_shopflow.assets.dbt import shopflow_dbt
 from datapulse_dagster_shopflow.assets.raw import RAW_ASSETS
 from datapulse_dagster_shopflow.hooks import PROFILE_AS_OF_TAG, PipelineMetadata
@@ -24,6 +27,14 @@ raw_job = define_asset_job("shopflow_raw", selection=AssetSelection.assets(*RAW_
 shopflow_job = define_asset_job(
     "shopflow", selection=AssetSelection.assets(*RAW_ASSETS, shopflow_dbt)
 )
+
+
+@sensor(default_status=DefaultSensorStatus.RUNNING)
+def domain_event_sensor(
+    pipeline_db: ResourceParam[Engine], event_bus: ResourceParam[EventBus]
+) -> SkipReason:
+    dispatched = dispatch_pending_events(create_session_factory(pipeline_db), event_bus)
+    return SkipReason(f"Dispatched {dispatched} domain events.")
 
 
 @sensor(
