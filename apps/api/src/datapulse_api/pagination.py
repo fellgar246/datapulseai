@@ -1,20 +1,23 @@
 """Keyset (cursor) pagination for list endpoints.
 
-Lists are ordered by a unique, time-ordered key (the UUID v7 primary key), so a
-cursor only needs the last key seen. Unlike offsets, keyset pages stay consistent
-while rows are inserted and cost the same at any depth.
+Lists can be ordered by their UUID v7 primary key or by a timestamp with the
+primary key as the tie-breaker. The cursor records the last position seen.
 """
+
+from __future__ import annotations
 
 import base64
 import binascii
 import json
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Annotated, Any
 
 from fastapi import Query
 from pydantic import BaseModel
-from sqlalchemy import ColumnElement, Select
+from sqlalchemy import ColumnElement, Select, tuple_
 from sqlalchemy.orm import Session
 
 from datapulse_core.errors import InvalidInputError
@@ -40,6 +43,13 @@ class Page[T](BaseModel):
     items: list[T]
     next_cursor: str | None
     limit: int
+
+    def map[U](self, project: Callable[[T], U]) -> Page[U]:
+        return Page[U](
+            items=[project(item) for item in self.items],
+            next_cursor=self.next_cursor,
+            limit=self.limit,
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -68,9 +78,12 @@ def page_params(
     return PageParams(cursor=cursor, limit=limit)
 
 
-def encode_cursor(after: uuid.UUID) -> str:
+def encode_cursor(after: uuid.UUID, *, timestamp: datetime | None = None) -> str:
     """Return an opaque cursor pointing just after `after`."""
-    raw = json.dumps({"after": str(after)}, separators=(",", ":")).encode()
+    value = {"after": str(after)}
+    if timestamp is not None:
+        value["timestamp"] = timestamp.isoformat()
+    raw = json.dumps(value, separators=(",", ":")).encode()
     return base64.urlsafe_b64encode(raw).decode().rstrip("=")
 
 
@@ -80,9 +93,18 @@ def decode_cursor(cursor: str) -> uuid.UUID:
     Raises:
         InvalidInputError: If the cursor was not produced by `encode_cursor`.
     """
+    return _decode_cursor(cursor, dated=False)[0]
+
+
+def _decode_cursor(cursor: str, *, dated: bool) -> tuple[uuid.UUID, datetime | None]:
     try:
         raw = base64.urlsafe_b64decode(cursor + "=" * (-len(cursor) % 4))
-        return uuid.UUID(json.loads(raw)["after"])
+        value = json.loads(raw)
+        after = uuid.UUID(value["after"])
+        timestamp = datetime.fromisoformat(value["timestamp"]) if dated else None
+        if timestamp is not None and timestamp.utcoffset() is None:
+            raise ValueError("missing time zone")
+        return after, timestamp
     except (binascii.Error, ValueError, KeyError, TypeError, UnicodeDecodeError):
         raise InvalidInputError("invalid pagination cursor", context={"cursor": cursor}) from None
 
@@ -94,19 +116,37 @@ def paginate(
     key: ColumnElement[uuid.UUID],
     params: PageParams,
     descending: bool = False,
+    timestamp: ColumnElement[datetime] | None = None,
 ) -> Page[Any]:
     """Run `statement` one page at a time, ordered by the unique column `key`.
 
-    The statement must select `key`, and its rows must expose it under `key`'s name.
+    Select `key` and any `timestamp` as named columns. A timestamp sorts first,
+    with the unique key breaking ties.
     One extra row is fetched to know whether another page exists.
     """
     if params.cursor is not None:
-        after = decode_cursor(params.cursor)
-        statement = statement.where(key < after if descending else key > after)
-    statement = statement.order_by(key.desc() if descending else key.asc()).limit(params.limit + 1)
+        after, after_time = _decode_cursor(params.cursor, dated=timestamp is not None)
+        if timestamp is None:
+            statement = statement.where(key < after if descending else key > after)
+        else:
+            pair = tuple_(timestamp, key)
+            boundary = (after_time, after)
+            statement = statement.where(pair < boundary if descending else pair > boundary)
+    order = (key,) if timestamp is None else (timestamp, key)
+    statement = statement.order_by(
+        *(column.desc() if descending else column.asc() for column in order)
+    ).limit(params.limit + 1)
 
     rows = list(session.execute(statement).all())
     has_more = len(rows) > params.limit
     rows = rows[: params.limit]
-    next_cursor = encode_cursor(getattr(rows[-1], key.key or "id")) if has_more else None
+    next_cursor = None
+    if has_more:
+        last = rows[-1]
+        next_cursor = encode_cursor(
+            getattr(last, key.key or "id"),
+            timestamp=getattr(last, timestamp.key or "timestamp")
+            if timestamp is not None
+            else None,
+        )
     return Page[Any](items=rows, next_cursor=next_cursor, limit=params.limit)

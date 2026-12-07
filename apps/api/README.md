@@ -30,6 +30,25 @@ Failed checks report only the exception type (`"redis": "error: ConnectionError"
 
 The catalog never includes a scenario's ground truth or pass criteria. The endpoints drive the same simulation as `datapulse sim` (see the [simulator README](../../packages/simulator/README.md#running-the-simulator)). Roles are declared on each route with `require_role()`, but authentication is not enabled yet, so every request is allowed for now.
 
+## Observability reads
+
+These endpoints declare the `viewer` role.
+
+| Endpoint | Response and filters |
+|---|---|
+| `GET /api/v1/datasets` | Dataset summaries with health, last completed run, and freshness. Filter by `layer`. |
+| `GET /api/v1/datasets/{id}` | Dataset summary with columns and the latest profile snapshot. |
+| `GET /api/v1/datasets/{id}/profiles` | Individual measurements. Filter by `column`, `metric`, `segment`, `from`, and `to`. |
+| `GET /api/v1/checks` | Check results and their rule identifiers. Filter by `dataset`, `status`, and `since`. |
+| `GET /api/v1/anomalies` | Anomaly episodes. Filter by `dataset`, `kind`, and `since`. |
+| `GET /api/v1/incidents` | Incident summaries. Filter by `status` and `severity`. |
+| `GET /api/v1/incidents/{id}` | Incident summary with linked checks and anomalies, the hypothesis, and plan summaries. |
+| `GET /api/v1/incidents/{id}/events` | Incident timeline with actor, event type, transition, and payload. |
+
+Dataset paths and filters accept a UUID or lineage node ID such as `raw.orders`. Incident paths accept a UUID. Send timestamps with a timezone offset. For profiles, `from` includes its boundary and `to` excludes its boundary. Checks and anomalies use an inclusive `since` on the creation time.
+
+Dataset health is `critical` after a failed run or when a linked unresolved incident has high or critical severity. It is `warning` when the latest run's measured freshness lag exceeds the SLA or a linked unresolved incident has low or medium severity. Otherwise health is `healthy` with a completed run and `unknown` before the first one. Column details combine the last observed schema with the catalog's annotations.
+
 ## Errors
 
 Every error is returned as `application/problem+json` (RFC 9457) with a stable `code`:
@@ -58,7 +77,9 @@ Each request gets the `X-Request-ID` header (taken from the request or generated
 
 ## Pagination
 
-List endpoints use keyset pagination over the time-ordered primary key:
+Datasets use ascending UUID order. Checks, anomalies, and incidents use descending UUID order. Profile history and incident events use ascending measurement or event timestamps, with the UUID as a tie-breaker.
+
+The pagination helper supports ordering by the primary key. Select the key as a named column for the cursor.
 
 ```python
 from datapulse_api.deps import DbSession
@@ -69,8 +90,9 @@ from datapulse_api.pagination import Page, PageParams, page_params, paginate
 def list_incidents(
     session: DbSession, params: PageParams = Depends(page_params)
 ) -> Page[IncidentOut]:
-    page = paginate(session, select(Incident), key=Incident.id, params=params, descending=True)
+    key = Incident.id.label("id")
+    page = paginate(session, select(key, Incident), key=key, params=params, descending=True)
     ...
 ```
 
-`limit` defaults to 50 and is capped at 200; `next_cursor` is `null` on the last page. Cursors are opaque and a tampered cursor returns `invalid_input`.
+`limit` defaults to 50 and is capped at 200. Pass `next_cursor` as `cursor` with the same filters for the next page. The last page returns `null`. A malformed cursor returns `invalid_input`.
