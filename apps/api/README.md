@@ -19,6 +19,19 @@ The app is built by `datapulse_api.main:create_app`, a factory that reads its co
 
 Failed checks report only the exception type (`"redis": "error: ConnectionError"`); the full error is logged.
 
+## Prometheus
+
+Scrape `GET /metrics` on the internal API address. The endpoint uses the [Prometheus text format 0.0.4](https://prometheus.io/docs/instrumenting/exposition_formats/).
+
+| Metric | Type | Labels | What it measures |
+|---|---|---|---|
+| `datapulse_pipeline_runs_total` | Counter | `dataset`, `status` | Completed runs, with status `succeeded` or `failed`. |
+| `datapulse_checks_total` | Counter | `dataset`, `rule_type`, `status`, `severity` | Recorded check results. |
+| `datapulse_anomalies_total` | Counter | `dataset`, `kind` | Recorded anomaly episodes, including resolved episodes. An episode counts once across repeated occurrences. |
+| `datapulse_incidents_open` | Gauge | `severity` | Unresolved incidents, with a zero for any severity that has none. |
+
+The `dataset` label is the lineage node ID. Counter series appear when their first matching row is committed. Counts survive API restarts and reflect the history retained in PostgreSQL. A database failure returns an HTTP error for the scrape.
+
 ## Simulator
 
 | Endpoint | Role | Meaning |

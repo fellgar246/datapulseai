@@ -14,7 +14,7 @@ from redis.asyncio import Redis
 
 from datapulse_api.errors import install_error_handlers, internal_error_response
 from datapulse_api.health import HealthCheck, PostgresCheck, RedisCheck
-from datapulse_api.routers import anomalies, checks, datasets, health, incidents, simulator
+from datapulse_api.routers import anomalies, checks, datasets, health, incidents, metrics, simulator
 from datapulse_core.db.session import create_db_engine, create_session_factory
 from datapulse_core.ids import new_id
 from datapulse_core.logging import bind_context, configure_logging, get_logger
@@ -112,5 +112,6 @@ def create_app(
     v1.include_router(incidents.router)
     v1.include_router(simulator.router)
     app.include_router(health.router)
+    app.include_router(metrics.router)
     app.include_router(v1)
     return app

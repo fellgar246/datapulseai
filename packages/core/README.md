@@ -18,6 +18,7 @@ Shared foundations for every DataPulse AI package: configuration, structured log
 | `datapulse_core.db.session` | `create_db_engine()`, `create_session_factory()` and `session_scope()` |
 | `datapulse_core.incidents.service` | `IncidentService` for signal grouping, state changes and the incident timeline |
 | `datapulse_core.events` | Domain event constructors, the event bus, and the durable notification relay |
+| `datapulse_core.metrics` | `render_metrics(session)` aggregates metadata and returns the Prometheus scrape body |
 
 ## Configuration
 
