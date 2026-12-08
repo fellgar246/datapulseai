@@ -11,3 +11,20 @@ rules:
     column: amount
     min: 0
     max: 50000
+  - id: captured_order_amounts_reconcile
+    type: reconciliation
+    left: >-
+      select count(*) from staging.stg_orders as orders
+      where orders.status = 'placed' and orders.amount is not null and exists (
+        select 1 from staging.stg_payments as payments
+        where payments.order_id = orders.order_id and payments.status = 'captured'
+          and payments.currency = orders.currency
+      )
+    right: >-
+      select count(*) from staging.stg_orders as orders
+      where orders.status = 'placed' and orders.amount is not null and exists (
+        select 1 from staging.stg_payments as payments
+        where payments.order_id = orders.order_id and payments.status = 'captured'
+          and payments.currency = orders.currency and payments.amount = orders.amount
+      )
+    tolerance_pct: 0

@@ -12,6 +12,6 @@ ground_truth:
   category: upstream_bug
   affected: [raw.orders, raw.payments, staging.stg_orders, staging.stg_payments, marts.daily_revenue, marts.customer_ltv, marts.product_performance]
 expected:
-  detection_kinds: [volume, freshness]
+  detection_kinds: [segment_volume, volume, freshness]
   max_ticks_to_detect: 2
   acceptable_actions: [backfill, rerun]

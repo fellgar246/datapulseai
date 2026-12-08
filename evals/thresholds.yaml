@@ -1,0 +1,3 @@
+detection_recall: 0.90
+false_positive_rate: 0.05
+mttd_ticks: 2

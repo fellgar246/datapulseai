@@ -1,7 +1,7 @@
 {
-  "include": ["packages", "apps", "pipelines", "tests", "migrations"],
+  "include": ["packages", "apps", "pipelines", "tests", "migrations", "evals"],
   "exclude": ["**/node_modules", "**/__pycache__", "**/.*", "apps/web"],
-  "strict": ["packages/*/src", "apps/*/src", "pipelines/*/src"],
+  "strict": ["packages/*/src", "apps/*/src", "pipelines/*/src", "evals"],
   "pythonVersion": "3.12",
   "venvPath": ".",
   "venv": ".venv",

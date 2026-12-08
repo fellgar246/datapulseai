@@ -214,7 +214,7 @@ def test_simulator_raw_and_dbt_build(
                     QualityRule.origin == "yaml",
                 )
             ).all()
-            assert len(check_rows) == 10
+            assert len(check_rows) == 12
             imported = session.execute(
                 select(QualityRule, Dataset.node_id)
                 .join(Dataset)
@@ -237,6 +237,8 @@ def test_simulator_raw_and_dbt_build(
             observed = {(key, run_id): check for check, key, run_id in check_rows}
             reconciliation = "daily_revenue_order_count_reconciles"
             assert observed[reconciliation, result.run_id].status == "passed"
+            amount_reconciliation = "captured_order_amounts_reconcile"
+            assert observed[amount_reconciliation, result.run_id].status == "passed"
             drifted_revenue = observed[reconciliation, drifted_run.run_id]
             assert drifted_revenue.status == "failed"
             assert {

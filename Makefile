@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help install hooks lint fmt typecheck test test-llm cov migrate migration api dagster demo pre-commit check clean
+.PHONY: help install hooks lint fmt typecheck test test-llm cov migrate migration api dagster demo eval pre-commit check clean
 
 UV := uv run --frozen
 
@@ -50,6 +50,10 @@ dagster: ## Run the ShopFlow Dagster UI and daemon on http://127.0.0.1:3000
 
 demo: ## Start the local stack and run the 48-tick ShopFlow demo
 	bash scripts/demo.sh
+
+EVAL ?= detection
+eval: ## Run the ShopFlow detection evaluation
+	$(UV) python -m evals.run_evals --eval "$(EVAL)" $(EVAL_ARGS)
 
 pre-commit: ## Run every pre-commit hook on all files
 	$(UV) pre-commit run --all-files

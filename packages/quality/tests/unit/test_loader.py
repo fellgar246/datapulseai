@@ -72,7 +72,7 @@ def test_shipped_rule_files_load_in_filename_order() -> None:
         "raw.payments",
         "staging.stg_orders",
     ]
-    assert sum(len(item.rules) for item in rule_sets) == 5
+    assert sum(len(item.rules) for item in rule_sets) == 6
 
 
 @pytest.mark.parametrize(

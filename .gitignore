@@ -32,6 +32,7 @@ out/
 
 # Evaluation reports (generated)
 evals/reports/*.json
+evals/reports/*.md
 
 # dbt artifacts
 target/
