@@ -13,10 +13,12 @@ from pydantic import BaseModel, ConfigDict, Field
 from datapulse_core.ids import new_id
 
 __all__ = [
+    "LINEAGE_NODE_ID_PATTERN",
     "AnomalyKind",
     "DomainEvent",
     "EventName",
     "IncidentStatus",
+    "LineageOrigin",
     "RemediationAction",
     "RootCauseCategory",
     "RuleType",
@@ -25,6 +27,8 @@ __all__ = [
 ]
 
 Severity = Literal["low", "medium", "high", "critical"]
+LineageOrigin = Literal["dbt", "openlineage", "sqlglot"]
+LINEAGE_NODE_ID_PATTERN = r"^(source|raw|staging|marts)[.][a-z_][a-z0-9_]*([.][a-z_][a-z0-9_]*)?$"
 
 IncidentStatus = Literal[
     "open",

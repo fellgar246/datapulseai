@@ -569,6 +569,18 @@ requires-dist = [
 name = "datapulse-lineage"
 version = "0.1.0"
 source = { editable = "packages/lineage" }
+dependencies = [
+    { name = "datapulse-core" },
+    { name = "networkx" },
+    { name = "sqlalchemy" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "datapulse-core", editable = "packages/core" },
+    { name = "networkx", specifier = ">=3.7" },
+    { name = "sqlalchemy", specifier = ">=2.1.9" },
+]
 
 [[package]]
 name = "datapulse-profiling"

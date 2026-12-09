@@ -30,9 +30,11 @@ from sqlalchemy.orm import Mapped, mapped_column
 from datapulse_core.db.base import Base, TimestampedMixin, UUIDPrimaryKeyMixin, one_of
 from datapulse_core.db.types import Vector
 from datapulse_core.models import (
+    LINEAGE_NODE_ID_PATTERN,
     AnomalyKind,
     EventName,
     IncidentStatus,
+    LineageOrigin,
     RemediationAction,
     RootCauseCategory,
     RuleType,
@@ -56,6 +58,7 @@ __all__ = [
     "Incident",
     "IncidentEvent",
     "LineageEdge",
+    "LineageGraphVersion",
     "LineageNode",
     "PipelineRun",
     "Profile",
@@ -146,7 +149,16 @@ class LineageNode(UUIDPrimaryKeyMixin, TimestampedMixin, Base):
     """A node of the lineage graph: a source, a table or a column."""
 
     __tablename__ = "lineage_nodes"
-    __table_args__ = (one_of("kind", ("source", "table", "column")), one_of("layer", LAYERS))
+    __table_args__ = (
+        one_of("kind", ("source", "table", "column")),
+        one_of("layer", LAYERS),
+        CheckConstraint(
+            f"node_id ~ '{LINEAGE_NODE_ID_PATTERN}' AND layer = split_part(node_id, '.', 1) "
+            "AND kind = CASE WHEN split_part(node_id, '.', 3) <> '' THEN 'column' "
+            "WHEN layer = 'source' THEN 'source' ELSE 'table' END",
+            name="node_identity",
+        ),
+    )
 
     node_id: Mapped[str] = mapped_column(Text, unique=True)
     kind: Mapped[str] = mapped_column(Text)
@@ -163,7 +175,7 @@ class LineageEdge(UUIDPrimaryKeyMixin, TimestampedMixin, Base):
     __tablename__ = "lineage_edges"
     __table_args__ = (
         UniqueConstraint("upstream_id", "downstream_id", "origin"),
-        one_of("origin", ("dbt", "openlineage", "sqlglot")),
+        one_of("origin", literal_values(LineageOrigin)),
         CheckConstraint("upstream_id <> downstream_id", name="no_self_loop"),
         Index(None, "downstream_id"),
     )
@@ -171,6 +183,17 @@ class LineageEdge(UUIDPrimaryKeyMixin, TimestampedMixin, Base):
     upstream_id: Mapped[uuid.UUID] = mapped_column(_fk("lineage_nodes.id", ondelete="CASCADE"))
     downstream_id: Mapped[uuid.UUID] = mapped_column(_fk("lineage_nodes.id", ondelete="CASCADE"))
     origin: Mapped[str] = mapped_column(Text)
+
+
+class LineageGraphVersion(UUIDPrimaryKeyMixin, TimestampedMixin, Base):
+    """The singleton counter advanced transactionally when lineage changes."""
+
+    __tablename__ = "lineage_graph_version"
+    __table_args__ = (
+        CheckConstraint("id = '019af000-0000-7000-8000-000000000001'::uuid", name="singleton"),
+    )
+
+    version: Mapped[int] = mapped_column(BigInteger, server_default=text("0"))
 
 
 # --- Pipeline runs, profiles and quality -------------------------------------------

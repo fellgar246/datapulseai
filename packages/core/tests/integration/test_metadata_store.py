@@ -26,6 +26,7 @@ EXPECTED: dict[str, dict[str, set[str]]] = {
     "datapulse_api": {
         **{table: RW for table in Base.metadata.tables if table != "audit_log"},
         "audit_log": {"SELECT", "INSERT"},
+        "lineage_graph_version": R,
     },
     "datapulse_agent": dict.fromkeys(
         (
@@ -33,6 +34,7 @@ EXPECTED: dict[str, dict[str, set[str]]] = {
             "dataset_columns",
             "lineage_nodes",
             "lineage_edges",
+            "lineage_graph_version",
             "pipeline_runs",
             "profiles",
             "quality_rules",
@@ -62,6 +64,7 @@ EXPECTED: dict[str, dict[str, set[str]]] = {
         "incident_events": {"SELECT", "INSERT"},
         "lineage_nodes": RW,
         "lineage_edges": RW,
+        "lineage_graph_version": R,
         "datasets": {"SELECT", "INSERT"},
         "dataset_columns": R,
         "quality_rules": {"SELECT", "INSERT"},

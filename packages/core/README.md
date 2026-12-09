@@ -81,11 +81,14 @@ Each component connects with its own role and only gets the privileges it needs:
 
 | Role | Access |
 |---|---|
-| `datapulse_api` | Read and write all metadata; `audit_log` is insert-only |
+| `datapulse_api` | Read and write application metadata, append and read audit entries, and read the lineage graph version |
 | `datapulse_agent` | Read-only access to the catalog, lineage, runs, profiles, quality, anomalies, incidents and knowledge base; no access to users, the audit log, approvals or plans. Sessions are read-only. |
 | `datapulse_executor` | Update remediation plans, read approvals, rules and datasets, append to the audit log |
 | `datapulse_pipeline` | Write runs, profiles, check results, anomalies and lineage. Register datasets and rules. Open incidents, update their severity, link check results and append timeline entries. Stage and acknowledge domain events. Read the catalog and ShopFlow source schema `shopflow_src`. |
 | `datapulse_simulator` | Owns `shopflow_src`, the ShopFlow source tables, and `shopflow_api`, the store behind the payments API (no other role can see it); no access to the metadata |
+
+The agent and pipeline can also read the lineage graph version. PostgreSQL advances
+it when a transaction changes a lineage node or edge. [Lineage repository and cache](../lineage/README.md)
 
 ```python
 from datapulse_core.db.session import create_db_engine, create_session_factory, session_scope

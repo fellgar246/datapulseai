@@ -3,7 +3,10 @@ name = "datapulse-lineage"
 version = "0.1.0"
 description = "Table- and column-level lineage graph construction and queries."
 requires-python = ">=3.12,<3.13"
-dependencies = []
+dependencies = ["datapulse-core", "networkx>=3.7", "sqlalchemy>=2.1.9"]
+
+[tool.uv.sources]
+datapulse-core = { workspace = true }
 
 [build-system]
 requires = ["uv_build>=0.9,<0.10"]

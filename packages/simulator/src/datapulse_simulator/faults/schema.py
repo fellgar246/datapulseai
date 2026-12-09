@@ -51,7 +51,13 @@ from pydantic import (
 )
 
 from datapulse_core.errors import InvalidInputError
-from datapulse_core.models import AnomalyKind, RemediationAction, RootCauseCategory, RuleType
+from datapulse_core.models import (
+    LINEAGE_NODE_ID_PATTERN,
+    AnomalyKind,
+    RemediationAction,
+    RootCauseCategory,
+    RuleType,
+)
 
 __all__ = [
     "SOURCE_DATASETS",
@@ -79,7 +85,7 @@ _IDENTIFIER = r"[a-z_][a-z0-9_]*"
 
 NodeId = Annotated[
     str,
-    StringConstraints(pattern=rf"^(source|raw|staging|marts)\.{_IDENTIFIER}(\.{_IDENTIFIER})?$"),
+    StringConstraints(pattern=LINEAGE_NODE_ID_PATTERN),
 ]
 """A lineage node: `<layer>.<name>[.<column>]`, for example `staging.stg_orders`."""
 

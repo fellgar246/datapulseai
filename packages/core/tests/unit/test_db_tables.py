@@ -24,6 +24,7 @@ EXPECTED_TABLES = {
     "incident_events",
     "incidents",
     "lineage_edges",
+    "lineage_graph_version",
     "lineage_nodes",
     "pipeline_runs",
     "profiles",
