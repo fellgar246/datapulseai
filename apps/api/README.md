@@ -62,6 +62,14 @@ Dataset paths and filters accept a UUID or lineage node ID such as `raw.orders`.
 
 Dataset health is `critical` after a failed run or when a linked unresolved incident has high or critical severity. It is `warning` when the latest run's measured freshness lag exceeds the SLA or a linked unresolved incident has low or medium severity. Otherwise health is `healthy` with a completed run and `unknown` before the first one. Column details combine the last observed schema with the catalog's annotations.
 
+## OpenLineage events
+
+`POST /api/v1/lineage/events` accepts OpenLineage `START`, `COMPLETE` and `FAIL` run events. Set `DATAPULSE_OPENLINEAGE_TOKEN` on the API and send it in the `Authorization: Bearer` header. The API returns `204` after applying the declared dependencies and `401` for invalid credentials. It returns `503` when the service token is unset. [OpenLineage run cycle](https://openlineage.io/docs/spec/run-cycle/)
+
+Input names use the final component as the `source` node name. Output names must end in `raw.<table>`. For example, `shopflow.shopflow_src.orders` becomes `source.orders` and `warehouse.raw.orders` becomes `raw.orders`. A retry of the same dependency keeps the existing edge.
+
+Configure Dagster with `DATAPULSE_OPENLINEAGE_URL` set to the full POST URL and the same `DATAPULSE_OPENLINEAGE_TOKEN`. Use `http://api:8000/api/v1/lineage/events` within Docker Compose. With the URL unset, Dagster emits the event to structured logs. Failed HTTP deliveries are logged and the materialization proceeds.
+
 ## Errors
 
 Every error is returned as `application/problem+json` (RFC 9457) with a stable `code`:

@@ -456,6 +456,7 @@ version = "0.1.0"
 source = { editable = "apps/api" }
 dependencies = [
     { name = "datapulse-core" },
+    { name = "datapulse-lineage" },
     { name = "datapulse-simulator" },
     { name = "fastapi" },
     { name = "redis" },
@@ -465,6 +466,7 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "datapulse-core", editable = "packages/core" },
+    { name = "datapulse-lineage", editable = "packages/lineage" },
     { name = "datapulse-simulator", editable = "packages/simulator" },
     { name = "fastapi", specifier = ">=0.165.0" },
     { name = "redis", specifier = ">=8.2.0" },

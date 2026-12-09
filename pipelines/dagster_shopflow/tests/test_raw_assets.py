@@ -11,6 +11,8 @@ from sqlalchemy import Engine, create_engine
 from datapulse_core.warehouse.duckdb import DuckDBWarehouse
 from datapulse_dagster_shopflow.assets.raw import RAW_ASSETS, payments, products
 from datapulse_dagster_shopflow.hooks import PipelineMetadata
+from datapulse_dagster_shopflow.openlineage import OpenLineageEmitter
+from datapulse_lineage.ingest.openlineage import RunEvent
 
 pytestmark = pytest.mark.unit
 
@@ -23,6 +25,19 @@ def metadata_store() -> Mock:
     metadata = Mock(spec=PipelineMetadata)
     metadata.contract_policy.return_value = "warn"
     return metadata
+
+
+@pytest.fixture
+def lineage() -> Iterator[tuple[OpenLineageEmitter, list[RunEvent]]]:
+    events: list[RunEvent] = []
+
+    def collect(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/api/v1/lineage/events"
+        events.append(RunEvent.model_validate_json(request.content))
+        return httpx.Response(204)
+
+    with httpx.Client(transport=httpx.MockTransport(collect)) as client:
+        yield OpenLineageEmitter(client, "http://lineage.test/api/v1/lineage/events"), events
 
 
 @pytest.fixture
@@ -55,7 +70,10 @@ def _metadata(result: ExecuteInProcessResult) -> dict[str, tuple[object, object]
 
 
 def test_materialize_raw_assets_incrementally(
-    tmp_path: Path, pipeline_db: Engine, metadata_store: Mock
+    tmp_path: Path,
+    pipeline_db: Engine,
+    metadata_store: Mock,
+    lineage: tuple[OpenLineageEmitter, list[RunEvent]],
 ) -> None:
     warehouse_path = tmp_path / "warehouse.duckdb"
     landing_products = tmp_path / "products"
@@ -92,6 +110,7 @@ def test_materialize_raw_assets_incrementally(
             "landing_dir": tmp_path,
             "payments_api_url": client,
             "pipeline_metadata": metadata_store,
+            "openlineage": lineage[0],
         }
         first_run = materialize(RAW_ASSETS, resources=resources)
         assert first_run.success
@@ -111,6 +130,21 @@ def test_materialize_raw_assets_incrementally(
         second_run = materialize(RAW_ASSETS, resources=resources, tags={"tick": "1"})
 
     assert second_run.success
+    attempts: dict[str, list[RunEvent]] = {}
+    for event in lineage[1]:
+        attempts.setdefault(str(event.run.run_id), []).append(event)
+    assert len(attempts) == 8
+    assert {event.job.name for event in lineage[1]} == {
+        "raw.orders",
+        "raw.customers",
+        "raw.products",
+        "raw.payments",
+    }
+    for start, complete in attempts.values():
+        assert (start.event_type, complete.event_type) == ("START", "COMPLETE")
+        assert start.event_time <= complete.event_time
+        assert start.job.name == complete.job.name == start.outputs[0].name
+        assert start.inputs[0].name == start.job.name.replace("raw.", "source.")
     assert second_run.dagster_run.tags["tick"] == "1"
     assert requests == [None, INITIAL.isoformat()]
     assert _metadata(second_run) == {
@@ -125,7 +159,7 @@ def test_materialize_raw_assets_incrementally(
 
 
 def test_failed_payment_page_does_not_advance_watermark(
-    tmp_path: Path, metadata_store: Mock
+    tmp_path: Path, metadata_store: Mock, lineage: tuple[OpenLineageEmitter, list[RunEvent]]
 ) -> None:
     warehouse_path = tmp_path / "warehouse.duckdb"
     fail_second_page = True
@@ -156,6 +190,7 @@ def test_failed_payment_page_does_not_advance_watermark(
             "warehouse": lambda: DuckDBWarehouse(warehouse_path),
             "payments_api_url": client,
             "pipeline_metadata": metadata_store,
+            "openlineage": lineage[0],
         }
         failed_run = materialize([payments], resources=resources, raise_on_error=False)
         assert not failed_run.success
@@ -165,6 +200,16 @@ def test_failed_payment_page_does_not_advance_watermark(
         fail_second_page = False
         retry = materialize([payments], resources=resources)
     assert retry.success
+    start, fail, retry_start, complete = lineage[1]
+    assert [start.event_type, fail.event_type, retry_start.event_type, complete.event_type] == [
+        "START",
+        "FAIL",
+        "START",
+        "COMPLETE",
+    ]
+    assert start.run.run_id == fail.run.run_id
+    assert retry_start.run.run_id == complete.run.run_id
+    assert start.run.run_id != retry_start.run.run_id
     assert _metadata(retry)["payments"][0] == 2
 
 
@@ -181,6 +226,7 @@ def test_products_can_replay_a_file_after_its_marker_write_fails(
         "warehouse": lambda: DuckDBWarehouse(warehouse_path),
         "landing_dir": tmp_path,
         "pipeline_metadata": metadata_store,
+        "openlineage": OpenLineageEmitter(),
     }
 
     def cannot_mark(*args: object) -> None:

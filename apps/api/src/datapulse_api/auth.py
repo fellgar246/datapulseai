@@ -9,8 +9,8 @@ Endpoints declare the minimum role they need with `require_role()`:
 - `admin`: everything, including the audit log and user management.
 - `pipeline`: only send lineage events (service token).
 
-Authentication is not enabled yet, so the requirement is recorded on each route
-but every request is allowed. Enabling it only changes this module.
+`require_role()` currently declares roles for user routes. The OpenLineage
+collector validates its separate pipeline service token.
 """
 
 from collections.abc import Callable

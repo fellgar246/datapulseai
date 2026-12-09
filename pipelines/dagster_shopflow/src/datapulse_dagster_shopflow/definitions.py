@@ -7,6 +7,7 @@ from datapulse_dagster_shopflow import resources
 from datapulse_dagster_shopflow.assets.dbt import dbt_project, shopflow_dbt
 from datapulse_dagster_shopflow.assets.raw import RAW_ASSETS
 from datapulse_dagster_shopflow.hooks import pipeline_metadata_resource
+from datapulse_dagster_shopflow.openlineage import openlineage
 from datapulse_dagster_shopflow.schedules import (
     domain_event_sensor,
     raw_job,
@@ -23,6 +24,7 @@ defs = Definitions(
         "pipeline_db": resources.pipeline_db,
         "task_queue": resources.task_queue,
         "event_bus": resources.event_bus,
+        "openlineage": openlineage,
         "pipeline_metadata": pipeline_metadata_resource(
             {
                 ".".join(spec.key.path): spec.description

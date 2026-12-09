@@ -32,11 +32,13 @@ from datapulse_core.models import Severity
 __all__ = [
     "EventSettings",
     "IncidentSettings",
+    "OpenLineageSettings",
     "Settings",
     "ShopFlowSettings",
     "get_settings",
     "load_event_settings",
     "load_incident_settings",
+    "load_openlineage_settings",
     "load_settings",
     "load_shopflow_settings",
 ]
@@ -101,6 +103,13 @@ class EventSettings(_DataPulseSettings):
     event_webhook_url: Annotated[SecretStr, AfterValidator(_require_http_url)] | None = None
 
 
+class OpenLineageSettings(_DataPulseSettings):
+    """OpenLineage collector destination and pipeline credentials."""
+
+    openlineage_url: Annotated[SecretStr, AfterValidator(_require_http_url)] | None = None
+    openlineage_token: SecretStr | None = None
+
+
 class ShopFlowSettings(IncidentSettings):
     """Configuration used to ingest data from ShopFlow."""
 
@@ -121,7 +130,7 @@ class ShopFlowSettings(IncidentSettings):
     """Redis instance that backs the task queue."""
 
 
-class Settings(ShopFlowSettings, EventSettings):
+class Settings(ShopFlowSettings, EventSettings, OpenLineageSettings):
     """Validated DataPulse configuration. Instances are immutable."""
 
     env: Environment = "local"
@@ -212,6 +221,11 @@ def load_incident_settings(env_file: str | Path | None = ".env") -> IncidentSett
 def load_event_settings(env_file: str | Path | None = ".env") -> EventSettings:
     """Load relay settings independently of application credentials."""
     return _load_settings(EventSettings, env_file)
+
+
+def load_openlineage_settings(env_file: str | Path | None = ".env") -> OpenLineageSettings:
+    """Load the emitter configuration without application credentials."""
+    return _load_settings(OpenLineageSettings, env_file)
 
 
 @lru_cache(maxsize=1)

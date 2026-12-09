@@ -29,3 +29,7 @@ Share one cache per process and database. Each read checks a single PostgreSQL r
 Dagster imports table lineage from `manifest.json` when it registers the ShopFlow catalog. `load_dbt_lineage(path)` reads models, sources, seeds and snapshots and resolves their upstream dependencies. Models use their schema and alias. Sources use their physical identifier and map to the `source` layer when their schema is external to the catalog layers. The importer stores descriptions and the string `owner` value from dbt metadata as node attributes. Resource-level values override source defaults, and `config.meta` takes precedence over top-level `meta`. [dbt manifest](https://docs.getdbt.com/reference/artifacts/manifest-json)
 
 `import_dbt_lineage(session, lineage)` links matching registered datasets and refreshes the incoming `dbt` edges for nodes present in the manifest. Arrows point from dependency to consumer. Edges from other origins and edges into nodes outside the manifest are preserved. Reimporting equivalent metadata and dependencies keeps the cached graph version.
+
+## OpenLineage
+
+`RunEvent` validates the run envelope for raw ingestion. `import_run_event(session, event)` projects the declared inputs and outputs to `source.<table>` and `raw.<table>`. It records the dependency with origin `openlineage` and links catalog datasets by node ID where available. [Receiver and Dagster configuration](../../apps/api/README.md#openlineage-events)
