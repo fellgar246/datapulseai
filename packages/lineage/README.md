@@ -33,3 +33,9 @@ Dagster imports table lineage from `manifest.json` when it registers the ShopFlo
 ## OpenLineage
 
 `RunEvent` validates the run envelope for raw ingestion. `import_run_event(session, event)` projects the declared inputs and outputs to `source.<table>` and `raw.<table>`. It records the dependency with origin `openlineage` and links catalog datasets by node ID where available. [Receiver and Dagster configuration](../../apps/api/README.md#openlineage-events)
+
+## Column lineage
+
+After dbt finishes writing to DuckDB, Dagster reads the compiled SQL from the successful model entries in `run_results.json`. The importer uses warehouse catalog schemas to qualify input columns and expand wildcards. SQLGlot traces output expressions through aliases, CTEs, subqueries and set operations to their physical input columns. The importer reads catalog metadata and analyzes the SQL as text. [SQLGlot lineage API](https://sqlglot.com/sqlglot/lineage.html)
+
+Column nodes belong to their parent relations and inherit their dataset link when available. A completed analysis refreshes incoming `sqlglot` edges for the current output columns and preserves edges from other origins. Ambiguous or unresolved inputs produce structured warnings while confirmed dependencies are stored. A missing compiled query or model schema skips that model. Expressions such as `count(*)` can produce a column with no incoming column edges.

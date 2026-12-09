@@ -36,6 +36,11 @@ from datapulse_core.models import AnomalyKind, Severity
 from datapulse_core.settings import load_incident_settings
 from datapulse_ingestion.contracts import ContractPolicy
 from datapulse_ingestion.contracts.validation import ContractReport
+from datapulse_lineage.ingest.column_lineage import (
+    CompiledModel,
+    extract_column_lineage,
+    import_column_lineage,
+)
 from datapulse_lineage.ingest.dbt_manifest import DbtLineage, import_dbt_lineage, load_dbt_lineage
 from datapulse_profiling.profiler import TableProfile, profile_table
 from datapulse_profiling.repository import ProfileRepository
@@ -109,6 +114,15 @@ class PipelineMetadata:
             import_dbt_rules(session, dbt_rules)
             if dbt_lineage is not None:
                 import_dbt_lineage(session, dbt_lineage)
+
+    def record_column_lineage(self, models: Sequence[CompiledModel]) -> None:
+        """Read the post-build catalog and persist SQL-derived dependencies."""
+        if not models:
+            return
+        with self._warehouse() as warehouse:
+            graph = extract_column_lineage(warehouse, models)
+        with session_scope(self._sessions) as session:
+            import_column_lineage(session, graph)
 
     def contract_policy(self, dataset: str) -> ContractPolicy:
         with session_scope(self._sessions) as session:

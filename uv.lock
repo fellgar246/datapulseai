@@ -578,6 +578,7 @@ dependencies = [
     { name = "networkx" },
     { name = "pydantic" },
     { name = "sqlalchemy" },
+    { name = "sqlglot" },
 ]
 
 [package.metadata]
@@ -586,6 +587,7 @@ requires-dist = [
     { name = "networkx", specifier = ">=3.7" },
     { name = "pydantic", specifier = ">=2.14.4" },
     { name = "sqlalchemy", specifier = ">=2.1.9" },
+    { name = "sqlglot", specifier = ">=30.38.0" },
 ]
 
 [[package]]

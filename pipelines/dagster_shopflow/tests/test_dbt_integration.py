@@ -100,6 +100,18 @@ def test_simulator_raw_and_dbt_build(
             assert graph.nodes["raw.orders"]["attributes"]["description"] == (
                 "Versions of ShopFlow orders extracted from the source database."
             )
+            assert graph.has_edge(
+                "staging.stg_orders.amount", "marts.daily_revenue.revenue", "sqlglot"
+            )
+            assert graph.has_edge("raw.orders.amount", "staging.stg_orders.amount", "sqlglot")
+            assert (
+                graph.nodes["marts.daily_revenue.revenue"]["parent_node_id"]
+                == "marts.daily_revenue"
+            )
+            assert (
+                graph.nodes["marts.daily_revenue.revenue"]["dataset_id"]
+                == (graph.nodes["marts.daily_revenue"]["dataset_id"])
+            )
             keys = [
                 event.step_materialization_data.materialization.asset_key.path[0]
                 for event in result.get_asset_materialization_events()

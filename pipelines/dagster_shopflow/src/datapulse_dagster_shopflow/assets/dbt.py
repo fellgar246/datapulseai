@@ -21,6 +21,7 @@ from datapulse_core.errors import ConfigurationError
 from datapulse_core.interfaces import TableRef
 from datapulse_core.settings import load_shopflow_settings
 from datapulse_dagster_shopflow.hooks import PROFILE_AS_OF_TAG, Materialization, PipelineMetadata
+from datapulse_lineage.ingest.column_lineage import CompiledModel
 from datapulse_simulator.faults.models import fault_project
 from datapulse_simulator.runner import SimulatorSettings
 
@@ -93,6 +94,7 @@ def _track_models(
     }
     as_of_tag = context.run.tags.get(PROFILE_AS_OF_TAG)
     profile_as_of = datetime.fromisoformat(as_of_tag) if as_of_tag is not None else None
+    compiled_models: list[CompiledModel] = []
     for result in results:
         table = models.get(result["unique_id"])
         status = result["status"]
@@ -114,3 +116,14 @@ def _track_models(
                 profile_as_of=profile_as_of,
             )
         )
+        if status == "success":
+            sql: object = result.get("compiled_code")
+            relation: object = result.get("relation_name")
+            compiled_models.append(
+                CompiledModel(
+                    table,
+                    sql if isinstance(sql, str) else None,
+                    relation if isinstance(relation, str) else None,
+                )
+            )
+    pipeline_metadata.record_column_lineage(compiled_models)
