@@ -10,6 +10,7 @@ dependencies = [
     "datapulse-anomaly",
     "datapulse-core",
     "datapulse-ingestion",
+    "datapulse-lineage",
     "datapulse-profiling",
     "datapulse-quality",
     "datapulse-simulator",
@@ -29,6 +30,7 @@ build-backend = "uv_build"
 datapulse-anomaly = { workspace = true }
 datapulse-core = { workspace = true }
 datapulse-ingestion = { workspace = true }
+datapulse-lineage = { workspace = true }
 datapulse-profiling = { workspace = true }
 datapulse-quality = { workspace = true }
 datapulse-simulator = { workspace = true }

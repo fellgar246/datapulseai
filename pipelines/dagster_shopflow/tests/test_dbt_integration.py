@@ -9,12 +9,14 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from datapulse_core.db.session import create_session_factory
 from datapulse_core.db.tables import CheckResult, Dataset, PipelineRun, Profile, QualityRule
 from datapulse_core.testing import InlineTaskQueue
 from datapulse_core.testing.postgres import Database
 from datapulse_core.warehouse.duckdb import DuckDBWarehouse
 from datapulse_dagster_shopflow.definitions import defs
 from datapulse_dagster_shopflow.hooks import PROFILE_AS_OF_TAG
+from datapulse_lineage.repository import LineageGraphCache
 from datapulse_profiling.repository import ProfileRepository
 from datapulse_simulator.runner import Simulator, SimulatorSettings, SourcePublisher
 from datapulse_simulator.sinks import PostgresPaymentStore, PostgresSink, create_app
@@ -74,6 +76,30 @@ def test_simulator_raw_and_dbt_build(
                 },
             )
             assert result.success
+            graph = LineageGraphCache(create_session_factory(pipeline_engine)).get().to_networkx()
+            expected_edges = {
+                ("raw.customers", "staging.stg_customers"),
+                ("raw.orders", "staging.stg_orders"),
+                ("raw.payments", "staging.stg_payments"),
+                ("raw.products", "staging.stg_products"),
+                ("staging.stg_customers", "marts.customer_ltv"),
+                ("staging.stg_orders", "marts.customer_ltv"),
+                ("staging.stg_orders", "marts.daily_revenue"),
+                ("staging.stg_payments", "marts.daily_revenue"),
+                ("staging.stg_orders", "marts.product_performance"),
+                ("staging.stg_products", "marts.product_performance"),
+            }
+            expected_nodes = {node for edge in expected_edges for node in edge}
+            assert expected_nodes <= set(graph)
+            assert {
+                (upstream, downstream)
+                for upstream, downstream, origin in graph.subgraph(expected_nodes).edges(keys=True)
+                if origin == "dbt"
+            } == expected_edges
+            assert all(graph.nodes[node]["dataset_id"] is not None for node in expected_nodes)
+            assert graph.nodes["raw.orders"]["attributes"]["description"] == (
+                "Versions of ShopFlow orders extracted from the source database."
+            )
             keys = [
                 event.step_materialization_data.materialization.asset_key.path[0]
                 for event in result.get_asset_materialization_events()

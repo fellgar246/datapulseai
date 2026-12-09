@@ -23,3 +23,9 @@ graph = snapshot.to_networkx()
 ```
 
 Share one cache per process and database. Each read checks a single PostgreSQL row and reuses the snapshot while its version matches. PostgreSQL advances the version within each transaction that changes the graph, including direct writes and cascades. A reload reads the version, nodes and edges from the same database snapshot. `to_networkx()` returns an independent `MultiDiGraph` keyed by node ID, with edge keys and an `origin` attribute that identify each source of evidence.
+
+## dbt manifest
+
+Dagster imports table lineage from `manifest.json` when it registers the ShopFlow catalog. `load_dbt_lineage(path)` reads models, sources, seeds and snapshots and resolves their upstream dependencies. Models use their schema and alias. Sources use their physical identifier and map to the `source` layer when their schema is external to the catalog layers. The importer stores descriptions and the string `owner` value from dbt metadata as node attributes. Resource-level values override source defaults, and `config.meta` takes precedence over top-level `meta`. [dbt manifest](https://docs.getdbt.com/reference/artifacts/manifest-json)
+
+`import_dbt_lineage(session, lineage)` links matching registered datasets and refreshes the incoming `dbt` edges for nodes present in the manifest. Arrows point from dependency to consumer. Edges from other origins and edges into nodes outside the manifest are preserved. Reimporting equivalent metadata and dependencies keeps the cached graph version.

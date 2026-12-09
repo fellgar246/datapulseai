@@ -36,6 +36,7 @@ from datapulse_core.models import AnomalyKind, Severity
 from datapulse_core.settings import load_incident_settings
 from datapulse_ingestion.contracts import ContractPolicy
 from datapulse_ingestion.contracts.validation import ContractReport
+from datapulse_lineage.ingest.dbt_manifest import DbtLineage, import_dbt_lineage, load_dbt_lineage
 from datapulse_profiling.profiler import TableProfile, profile_table
 from datapulse_profiling.repository import ProfileRepository
 from datapulse_profiling.segments import configured_dimensions
@@ -82,7 +83,11 @@ class PipelineMetadata:
         self._queue_available = True
 
     def register_datasets(
-        self, datasets: Mapping[str, str | None], *, dbt_rules: Sequence[DbtRule] = ()
+        self,
+        datasets: Mapping[str, str | None],
+        *,
+        dbt_rules: Sequence[DbtRule] = (),
+        dbt_lineage: DbtLineage | None = None,
     ) -> None:
         rows: list[dict[str, str | None]] = []
         for node_id, description in sorted(datasets.items()):
@@ -102,6 +107,8 @@ class PipelineMetadata:
                 .on_conflict_do_nothing(index_elements=[Dataset.node_id])
             )
             import_dbt_rules(session, dbt_rules)
+            if dbt_lineage is not None:
+                import_dbt_lineage(session, dbt_lineage)
 
     def contract_policy(self, dataset: str) -> ContractPolicy:
         with session_scope(self._sessions) as session:
@@ -403,7 +410,8 @@ def pipeline_metadata_resource(
             incidents=IncidentService(load_incident_settings().incident_min_severity),
         )
         dbt_rules = load_dbt_rules(manifest_path) if manifest_path is not None else ()
-        metadata.register_datasets(datasets, dbt_rules=dbt_rules)
+        dbt_lineage = load_dbt_lineage(manifest_path) if manifest_path is not None else None
+        metadata.register_datasets(datasets, dbt_rules=dbt_rules, dbt_lineage=dbt_lineage)
         return metadata
 
     return pipeline_metadata

@@ -1,10 +1,11 @@
 """PostgreSQL persistence and version-aware lineage caching."""
 
+from collections.abc import Mapping, Set
 from threading import Lock
 from typing import cast
 from uuid import UUID
 
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -74,6 +75,39 @@ class LineageRepository:
             .returning(LineageEdge.id)
         )
         return self._session.scalar(statement) is not None
+
+    def sync_incoming_edges(
+        self, origin: LineageOrigin, incoming: Mapping[UUID, Set[UUID]]
+    ) -> None:
+        """Sync one origin for the supplied targets after upserting nodes in this transaction."""
+        desired = {
+            (upstream, downstream)
+            for downstream, upstreams in incoming.items()
+            for upstream in upstreams
+        }
+        current = {
+            (upstream, downstream): key
+            for upstream, downstream, key in self._session.execute(
+                select(LineageEdge.upstream_id, LineageEdge.downstream_id, LineageEdge.id).where(
+                    LineageEdge.origin == origin, LineageEdge.downstream_id.in_(incoming)
+                )
+            )
+        }
+        obsolete = current.keys() - desired
+        if obsolete:
+            self._session.execute(
+                delete(LineageEdge).where(LineageEdge.id.in_([current[edge] for edge in obsolete]))
+            )
+        additions = desired - current.keys()
+        if additions:
+            self._session.execute(
+                insert(LineageEdge).values(
+                    [
+                        {"upstream_id": upstream, "downstream_id": downstream, "origin": origin}
+                        for upstream, downstream in sorted(additions)
+                    ]
+                )
+            )
 
     def _node_key(self, node_id: str) -> UUID:
         return self._node_keys(node_id)[node_id]
