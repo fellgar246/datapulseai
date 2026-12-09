@@ -3,6 +3,10 @@ version: 2
 models:
   - name: daily_revenue
     description: Revenue from placed orders with a captured payment, by UTC date, country and order currency.
+    config:
+      meta:
+        owner: data-commerce
+        sla_severity: critical
     data_tests:
       - unique:
           name: daily_revenue_grain_is_unique
@@ -26,6 +30,10 @@ models:
 
   - name: customer_ltv
     description: Lifetime value of placed orders per known customer and order currency.
+    config:
+      meta:
+        owner: data-commerce
+        sla_severity: high
     data_tests:
       - unique:
           name: customer_ltv_grain_is_unique
@@ -51,6 +59,10 @@ models:
 
   - name: product_performance
     description: Units and revenue from placed orders per catalog product and order currency.
+    config:
+      meta:
+        owner: data-commerce
+        sla_severity: medium
     data_tests:
       - unique:
           name: product_performance_grain_is_unique

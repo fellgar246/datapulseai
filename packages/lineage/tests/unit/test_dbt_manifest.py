@@ -44,8 +44,8 @@ def test_loads_relations_with_physical_names_and_metadata(tmp_path: Path) -> Non
                 "alias": "stg_orders",
                 "schema": "staging",
                 "description": "Normalized orders",
-                "meta": {"owner": "old"},
-                "config": {"meta": {"owner": " new "}},
+                "meta": {"owner": "old", "sla_severity": "medium"},
+                "config": {"meta": {"owner": " new ", "sla_severity": "high"}},
                 "depends_on": {
                     "nodes": [
                         "source.shop.raw.orders",
@@ -78,7 +78,7 @@ def test_loads_relations_with_physical_names_and_metadata(tmp_path: Path) -> Non
                 "schema": "marts",
                 "name": "standalone",
                 "description": "",
-                "meta": {"owner": " "},
+                "meta": {"owner": " ", "sla_severity": "urgent"},
                 "depends_on": {"nodes": ["analysis.shop.orders"]},
             },
         },
@@ -102,6 +102,7 @@ def test_loads_relations_with_physical_names_and_metadata(tmp_path: Path) -> Non
     assert nodes["staging.stg_orders"].attributes == {
         "owner": "new",
         "description": "Normalized orders",
+        "sla_severity": "high",
     }
     assert not nodes["marts.standalone"].attributes
     assert set(lineage.edges) == {

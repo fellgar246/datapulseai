@@ -62,6 +62,22 @@ Dataset paths and filters accept a UUID or lineage node ID such as `raw.orders`.
 
 Dataset health is `critical` after a failed run or when a linked unresolved incident has high or critical severity. It is `warning` when the latest run's measured freshness lag exceeds the SLA or a linked unresolved incident has low or medium severity. Otherwise health is `healthy` with a completed run and `unknown` before the first one. Column details combine the last observed schema with the catalog's annotations.
 
+## Lineage queries
+
+These endpoints declare the `viewer` role and return the version of the graph they queried.
+
+| Endpoint | Response and filters |
+|---|---|
+| `GET /api/v1/lineage/graph` | Full graph or the union of a root's ancestors and descendants. Pass `root`, `depth`, and `level=table` (default) or `level=column`. |
+| `GET /api/v1/lineage/{node_id}/upstream` | Root and dependencies. Optionally limit traversal with `depth`. |
+| `GET /api/v1/lineage/{node_id}/downstream` | Root and consumers. Optionally limit traversal with `depth`. |
+| `GET /api/v1/lineage/path` | Shortest directed path of node IDs from `source` to `target`. Returns an empty `path` between existing nodes with no directed connection. |
+| `GET /api/v1/lineage/{node_id}/blast-radius` | Downstream nodes, each node's owner and SLA severity, distinct `owners`, and `max_sla_severity`. |
+
+Depth counts dependency hops from the root, starting at `0` for the root itself. Omitting it gives unbounded traversal. Table views include sources and tables. Column graph views also include parent relations for context. With a relation root, `level=column` includes columns of the relations reached by the table traversal. With a column root, it follows column dependencies and includes the parent relations of the selected columns. Upstream, downstream, path, and blast radius follow edges at the starting node's granularity. Graph responses preserve each edge's `origin`, including parallel evidence from different origins. Unknown nodes return `404`.
+
+Blast radius excludes the root. It uses the current owner and `settings.sla_severity` of each matching catalog dataset, falling back to lineage metadata for missing values. Column impact includes metadata from the parent relation. SLA severity ranks from `low` through `medium`, `high`, and `critical`. `max_sla_severity` is `null` when no downstream node has a configured severity.
+
 ## OpenLineage events
 
 `POST /api/v1/lineage/events` accepts OpenLineage `START`, `COMPLETE` and `FAIL` run events. Set `DATAPULSE_OPENLINEAGE_TOKEN` on the API and send it in the `Authorization: Bearer` header. The API returns `204` after applying the declared dependencies and `401` for invalid credentials. It returns `503` when the service token is unset. [OpenLineage run cycle](https://openlineage.io/docs/spec/run-cycle/)

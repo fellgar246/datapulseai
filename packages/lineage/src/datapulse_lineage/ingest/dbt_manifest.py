@@ -11,12 +11,14 @@ from sqlalchemy.orm import Session
 
 from datapulse_core.db.tables import LAYERS, Dataset
 from datapulse_core.errors import InvalidInputError
+from datapulse_core.models import Severity, literal_values
 from datapulse_lineage.graph import Edge, Node
 from datapulse_lineage.repository import LineageRepository
 
 __all__ = ["DbtLineage", "import_dbt_lineage", "load_dbt_lineage"]
 
 _RELATIONS = {"model", "source", "seed", "snapshot"}
+_SEVERITIES = literal_values(Severity)
 
 
 class _Config(BaseModel):
@@ -108,6 +110,9 @@ def _relation_node(unique_id: str, resource: _Resource) -> Node:
     owner = metadata.get("owner")
     if isinstance(owner, str) and owner.strip():
         attributes["owner"] = owner.strip()
+    severity = metadata.get("sla_severity")
+    if isinstance(severity, str) and severity in _SEVERITIES:
+        attributes["sla_severity"] = severity
     if resource.description and resource.description.strip():
         attributes["description"] = resource.description.strip()
     return Node(f"{layer}.{name}", attributes=attributes)
