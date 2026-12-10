@@ -62,3 +62,20 @@ Open `datapulse_worker.tools.agent_tools(settings)` as a context manager. It use
 `get_recent_changes` takes a dataset name such as `marts.daily_revenue` and an inclusive ISO 8601 `since` timestamp with a timezone. Results are newest first by pipeline completion time. Schema diffs include the run and its comparison baseline. A dbt deployment is the first recorded materialization of a model version or a change from the previously recorded version. Dagster records the model source digest and the corresponding Git patch when available. This preserves patches from isolated dbt builds after their checkouts advance. A deployment without Git evidence has a null `commit_sha`. Each commit appears once per response.
 
 Sensitive columns are identified by catalog tags and propagated along known column lineage. ShopFlow publishes the simulator's customer tags into lineage metadata. The worker also applies those customer tags to existing ShopFlow databases during rollout. SQL binds a typed `NULL` in place of each sensitive input, so aliases and expressions receive the masked value too. Profile history for a sensitive column preserves its ticks and returns `null` values.
+
+## Run recording and budgets
+
+Use `datapulse_worker.runtime.agent_recorder(settings)` to record an investigation with the worker's application database connection. The SQL and metadata tools still run through the read-only agent connection. Start a run with `start(agent, model, incident_id=...)` and use the returned run ID throughout the investigation.
+
+- `complete(run_id, provider, request)` records the request, response, input and output tokens, cost, and latency.
+- `call_tool(run_id, tools, call)` records the tool arguments and guarded result and returns the untrusted tool-result message for the conversation.
+- `step(run_id, step_type, inputs)` measures other work such as checking a hypothesis. Set `output` on the yielded result to record its evidence.
+- `finish(run_id, outcome, result=...)` closes a run. If the caller chooses to retry a failed operation, the previous attempt remains a recorded error step. Error steps store an error code.
+
+| Setting | Default |
+|---|---|
+| `DATAPULSE_AGENT_MAX_STEPS` | 20 recorded steps |
+| `DATAPULSE_AGENT_MAX_TOKENS` | 200,000 input and output tokens combined |
+| `DATAPULSE_AGENT_MAX_COST_USD` | USD 0.50 |
+
+The recorder serializes operations within each run. A result that uses the last available tokens, cost, or step may finish the run. Another step will stop before doing work. Token usage and cost become known after a completion, so a single response may cross either limit. The recorder commits that step and the budget outcome before raising `BudgetExceededError`. If the incident is still investigating, the same transaction escalates it and records a timeline event. Pass `partial_summary` to record the known findings when a step hits a limit.

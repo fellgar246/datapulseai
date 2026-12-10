@@ -175,7 +175,7 @@ class Settings(ShopFlowSettings, EventSettings, OpenLineageSettings):
     # Budgets applied to every agent investigation.
     agent_max_steps: PositiveInt = 20
     agent_max_tokens: PositiveInt = 200_000
-    agent_max_cost_usd: Annotated[float, Field(ge=0.0)] = 0.50
+    agent_max_cost_usd: Annotated[float, Field(ge=0.0, allow_inf_nan=False)] = 0.50
     agent_min_confidence: Probability = 0.5
     """Hypotheses below this confidence are escalated to a human instead of proposed."""
 

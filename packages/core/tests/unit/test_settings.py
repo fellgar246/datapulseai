@@ -161,6 +161,7 @@ def test_invalid_value_names_the_variable(required_env: pytest.MonkeyPatch) -> N
     [
         ("DATAPULSE_ENV", "production"),
         ("DATAPULSE_AGENT_MAX_STEPS", "0"),
+        ("DATAPULSE_AGENT_MAX_COST_USD", "inf"),
         ("DATAPULSE_AGENT_MIN_CONFIDENCE", "1.5"),
         ("DATAPULSE_INCIDENT_MIN_SEVERITY", "urgent"),
         ("DATAPULSE_INCIDENT_GROUP_WINDOW_TICKS", "0"),

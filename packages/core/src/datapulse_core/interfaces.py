@@ -257,7 +257,7 @@ class LLMResponse(_Frozen):
     content: str
     tool_calls: list[ToolCall] = Field(default_factory=list[ToolCall])
     usage: LLMUsage
-    cost_usd: float = Field(ge=0.0)
+    cost_usd: float = Field(ge=0.0, allow_inf_nan=False)
     stop_reason: str | None = None
     assistant_message: LLMMessage | None = None
     """The assistant turn to append unchanged when continuing with tool results."""

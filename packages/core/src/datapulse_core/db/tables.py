@@ -415,7 +415,7 @@ class AgentRun(UUIDPrimaryKeyMixin, TimestampedMixin, Base):
     step_count: Mapped[int] = mapped_column(server_default=text("0"))
     input_tokens: Mapped[int] = mapped_column(BigInteger, server_default=text("0"))
     output_tokens: Mapped[int] = mapped_column(BigInteger, server_default=text("0"))
-    cost_usd: Mapped[Decimal] = mapped_column(Numeric(12, 6), server_default=text("0"))
+    cost_usd: Mapped[Decimal] = mapped_column(Numeric(), server_default=text("0"))
     result: Mapped[dict[str, Any] | None]
     error: Mapped[str | None] = mapped_column(Text)
 
@@ -438,7 +438,7 @@ class AgentStep(UUIDPrimaryKeyMixin, TimestampedMixin, Base):
     output: Mapped[dict[str, Any] | None]
     input_tokens: Mapped[int] = mapped_column(BigInteger, server_default=text("0"))
     output_tokens: Mapped[int] = mapped_column(BigInteger, server_default=text("0"))
-    cost_usd: Mapped[Decimal] = mapped_column(Numeric(12, 6), server_default=text("0"))
+    cost_usd: Mapped[Decimal] = mapped_column(Numeric(), server_default=text("0"))
     latency_ms: Mapped[int] = mapped_column(server_default=text("0"))
     is_verified: Mapped[bool | None]
     """For evidence queries: whether re-running the query reproduced the result."""
