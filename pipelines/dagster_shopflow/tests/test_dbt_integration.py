@@ -104,6 +104,11 @@ def test_simulator_raw_and_dbt_build(
                 "staging.stg_orders.amount", "marts.daily_revenue.revenue", "sqlglot"
             )
             assert graph.has_edge("raw.orders.amount", "staging.stg_orders.amount", "sqlglot")
+            for table in ("raw.customers", "staging.stg_customers"):
+                assert all(
+                    graph.nodes[f"{table}.{column}"]["attributes"].get("is_pii") is True
+                    for column in ("full_name", "email", "phone")
+                )
             assert (
                 graph.nodes["marts.daily_revenue.revenue"]["parent_node_id"]
                 == "marts.daily_revenue"

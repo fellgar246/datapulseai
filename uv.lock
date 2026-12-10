@@ -371,16 +371,22 @@ version = "0.1.0"
 source = { editable = "packages/agents" }
 dependencies = [
     { name = "datapulse-core" },
+    { name = "datapulse-lineage" },
+    { name = "datapulse-profiling" },
     { name = "httpx" },
     { name = "pydantic" },
+    { name = "sqlalchemy" },
     { name = "sqlglot" },
 ]
 
 [package.metadata]
 requires-dist = [
     { name = "datapulse-core", editable = "packages/core" },
+    { name = "datapulse-lineage", editable = "packages/lineage" },
+    { name = "datapulse-profiling", editable = "packages/profiling" },
     { name = "httpx", specifier = ">=0.29.0" },
     { name = "pydantic", specifier = ">=2.14.4" },
+    { name = "sqlalchemy", specifier = ">=2.1.9" },
     { name = "sqlglot", specifier = ">=30.38.0" },
 ]
 
@@ -677,12 +683,14 @@ source = { editable = "apps/worker" }
 dependencies = [
     { name = "datapulse-agents" },
     { name = "datapulse-core" },
+    { name = "datapulse-simulator" },
 ]
 
 [package.metadata]
 requires-dist = [
     { name = "datapulse-agents", editable = "packages/agents" },
     { name = "datapulse-core", editable = "packages/core" },
+    { name = "datapulse-simulator", editable = "packages/simulator" },
 ]
 
 [[package]]

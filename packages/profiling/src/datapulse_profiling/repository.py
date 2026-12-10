@@ -5,8 +5,9 @@ from dataclasses import asdict, dataclass
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import select, tuple_
-from sqlalchemy.orm import Session
+from sqlalchemy import func, select, tuple_
+from sqlalchemy.dialects.postgresql import distinct_on
+from sqlalchemy.orm import Session, aliased
 
 from datapulse_core.db.tables import Dataset, PipelineRun, Profile
 from datapulse_core.interfaces import ColumnSchema
@@ -126,3 +127,30 @@ class ProfileRepository:
         if end is not None:
             statement = statement.where(Profile.measured_at < end)
         return [ProfilePoint(*row) for row in self._session.execute(statement)]
+
+    def series_by_ticks(
+        self, dataset_id: UUID, column: str | None, metric: str, window_ticks: int
+    ) -> list[tuple[int, float | None]]:
+        """Read the latest whole-table observation per tick within the dataset's window."""
+        anchor = aliased(PipelineRun)
+        latest = (
+            select(func.max(anchor.tick))
+            .where(anchor.dataset_id == dataset_id, anchor.status == "succeeded")
+            .scalar_subquery()
+        )
+        points = self._session.execute(
+            select(PipelineRun.tick, Profile.value)
+            .join(Profile, Profile.pipeline_run_id == PipelineRun.id)
+            .where(
+                Profile.dataset_id == dataset_id,
+                Profile.column_name == column,
+                Profile.metric == metric,
+                Profile.segment.is_(None),
+                PipelineRun.status == "succeeded",
+                PipelineRun.tick > latest - window_ticks,
+                PipelineRun.tick <= latest,
+            )
+            .ext(distinct_on(PipelineRun.tick))
+            .order_by(PipelineRun.tick, Profile.measured_at.desc(), Profile.id.desc())
+        )
+        return [(tick, value) for tick, value in points if tick is not None]

@@ -36,12 +36,14 @@ from datapulse_core.models import AnomalyKind, Severity
 from datapulse_core.settings import load_incident_settings
 from datapulse_ingestion.contracts import ContractPolicy
 from datapulse_ingestion.contracts.validation import ContractReport
+from datapulse_lineage.graph import Node
 from datapulse_lineage.ingest.column_lineage import (
     CompiledModel,
     extract_column_lineage,
     import_column_lineage,
 )
 from datapulse_lineage.ingest.dbt_manifest import DbtLineage, import_dbt_lineage, load_dbt_lineage
+from datapulse_lineage.repository import LineageRepository
 from datapulse_profiling.profiler import TableProfile, profile_table
 from datapulse_profiling.repository import ProfileRepository
 from datapulse_profiling.segments import configured_dimensions
@@ -93,6 +95,7 @@ class PipelineMetadata:
         *,
         dbt_rules: Sequence[DbtRule] = (),
         dbt_lineage: DbtLineage | None = None,
+        pii_columns: Mapping[str, Sequence[str]] | None = None,
     ) -> None:
         rows: list[dict[str, str | None]] = []
         for node_id, description in sorted(datasets.items()):
@@ -114,6 +117,16 @@ class PipelineMetadata:
             import_dbt_rules(session, dbt_rules)
             if dbt_lineage is not None:
                 import_dbt_lineage(session, dbt_lineage)
+            if pii_columns:
+                repository = LineageRepository(session)
+                for node_id, key in session.execute(
+                    select(Dataset.node_id, Dataset.id).where(Dataset.node_id.in_(pii_columns))
+                ):
+                    repository.upsert_node(Node(node_id, dataset_id=key))
+                    for column in pii_columns[node_id]:
+                        repository.upsert_node(
+                            Node(f"{node_id}.{column}", dataset_id=key, attributes={"is_pii": True})
+                        )
 
     def record_column_lineage(self, models: Sequence[CompiledModel]) -> None:
         """Read the post-build catalog and persist SQL-derived dependencies."""
@@ -412,7 +425,10 @@ def _record_contract_failure(
 
 
 def pipeline_metadata_resource(
-    datasets: Mapping[str, str | None], *, manifest_path: Path | None = None
+    datasets: Mapping[str, str | None],
+    *,
+    manifest_path: Path | None = None,
+    pii_columns: Mapping[str, Sequence[str]] | None = None,
 ) -> ResourceDefinition:
     @resource(required_resource_keys={"pipeline_db", "task_queue", "warehouse"})
     def pipeline_metadata(context: InitResourceContext) -> PipelineMetadata:
@@ -429,7 +445,9 @@ def pipeline_metadata_resource(
         )
         dbt_rules = load_dbt_rules(manifest_path) if manifest_path is not None else ()
         dbt_lineage = load_dbt_lineage(manifest_path) if manifest_path is not None else None
-        metadata.register_datasets(datasets, dbt_rules=dbt_rules, dbt_lineage=dbt_lineage)
+        metadata.register_datasets(
+            datasets, dbt_rules=dbt_rules, dbt_lineage=dbt_lineage, pii_columns=pii_columns
+        )
         return metadata
 
     return pipeline_metadata

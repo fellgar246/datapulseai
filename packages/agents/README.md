@@ -45,3 +45,17 @@ Queries use a single `SELECT` with explicitly qualified tables and views in `raw
 The reader returns up to 200 rows, preserves a smaller explicit limit and sets `truncated` when an automatic cap cuts the result. The default budget allows five seconds across warehouse access, planning and execution and an estimated maximum of one million rows per plan operator. `AgentSqlReader` accepts time and row budget overrides at construction. [DuckDB query plans](https://duckdb.org/docs/guides/meta/explain)
 
 A rejected query carries its `rule` in the error context. Each rejection increments `datapulse_guardrail_violations_total{rule=...}` in the process handling the query. SQL and result values are excluded from the counter.
+
+## Read tools
+
+Open `datapulse_worker.tools.agent_tools(settings)` as a context manager. It uses the agent's PostgreSQL connection and the restricted DuckDB reader. `tools.specs` supplies the JSON Schema for each available tool. `tools.result_message(call)` validates the model's arguments, calls the tool and places its JSON result in a `<untrusted_tool_output>` block in the `tool_result` message. Text resembling a delimiter inside a result is escaped before the message is assembled.
+
+| Tool | Output |
+|---|---|
+| `run_sql_readonly` | Columns, up to 200 rows, truncation status and query duration |
+| `get_lineage` | Nodes and edges up to five hops upstream or downstream |
+| `get_profile_history` | Ordered `(tick, value)` pairs in the last 168 ticks at most, anchored to the latest successful tick for the dataset |
+| `get_check_results` | Quality check summaries from `since_tick` onward, including IDs, rule, status, severity and observed value |
+| `get_anomalies` | Linked anomaly summaries with dataset, column, detector, severity and episode measurements |
+
+Sensitive columns are identified by catalog tags and propagated along known column lineage. ShopFlow publishes the simulator's customer tags into lineage metadata. The worker also applies those customer tags to existing ShopFlow databases during rollout. SQL binds a typed `NULL` in place of each sensitive input, so aliases and expressions receive the masked value too. Profile history for a sensitive column preserves its ticks and returns `null` values.

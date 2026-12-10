@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Set
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from math import isfinite
@@ -10,15 +10,21 @@ from time import monotonic
 from typing import NoReturn
 
 from pydantic import BaseModel, TypeAdapter
-from sqlglot import Dialect, exp, parse
+from sqlglot import Dialect, exp, parse, parse_one
 from sqlglot.errors import ErrorLevel, SqlglotError
 from sqlglot.expressions.dml import DML
 from sqlglot.optimizer.normalize_identifiers import normalize_identifiers
+from sqlglot.optimizer.qualify import qualify
 from sqlglot.optimizer.scope import Scope, traverse_scope
 from sqlglot.tokenizer_core import TokenType
 
-from datapulse_core.errors import InvalidInputError, QueryTimeoutError, WarehouseError
-from datapulse_core.interfaces import QueryResult, Warehouse
+from datapulse_core.errors import (
+    InvalidInputError,
+    NotFoundError,
+    QueryTimeoutError,
+    WarehouseError,
+)
+from datapulse_core.interfaces import QueryResult, TableRef, Warehouse
 from datapulse_core.metrics import GuardrailRule, record_guardrail_violation
 
 __all__ = ["AgentSqlReader", "validate_sql"]
@@ -116,13 +122,19 @@ class AgentSqlReader:
         self._timeout_s = timeout_s
         self._max_estimated_rows = max_estimated_rows
 
-    def query(self, sql: str) -> QueryResult:
+    def query(
+        self, sql: str, *, masked_columns: Mapping[str, Set[str]] | None = None
+    ) -> QueryResult:
         """Check the plan and execute under one time budget and a 200-row response cap."""
         checked = _checked_select(sql)
         deadline = monotonic() + self._timeout_s
         try:
             with self._warehouse() as warehouse:
                 catalog = _current_catalog(warehouse, deadline)
+                if masked_columns and any(
+                    _relation_id(table) in masked_columns for table in checked.relations
+                ):
+                    checked = _masked_select(checked, warehouse, masked_columns)
                 # DuckDB can resolve a two-part name as either schema.table or catalog.table.
                 for relation in checked.relations:
                     relation.set("catalog", exp.to_identifier(catalog, quoted=True))
@@ -140,6 +152,53 @@ class AgentSqlReader:
             raise
         except WarehouseError:
             _reject("plan", "the warehouse could not plan or run the SQL query")
+
+
+def _relation_id(table: exp.Table) -> str:
+    return f"{table.db}.{table.name}"
+
+
+def _masked_select(
+    checked: _CheckedSelect, warehouse: Warehouse, masked_columns: Mapping[str, Set[str]]
+) -> _CheckedSelect:
+    """Bind column references before replacing sensitive physical sources."""
+    schema: dict[str, dict[str, dict[str, str]]] = {}
+    try:
+        for relation in checked.relations:
+            table = TableRef(relation.db, relation.name)
+            tables = schema.setdefault(table.schema, {})
+            if table.name not in tables:
+                tables[table.name] = {
+                    column.name.lower(): column.data_type for column in warehouse.get_schema(table)
+                }
+        qualified = qualify(
+            checked.expression.copy(), dialect=_DIALECT, schema=dict(schema), identify=False
+        )
+    except (NotFoundError, SqlglotError, ValueError, RecursionError):
+        _reject("schema", "cannot bind query columns for sensitive data masking")
+    for relation in _relations(qualified):
+        labels = masked_columns.get(_relation_id(relation))
+        if not labels:
+            continue
+        columns = sorted(name for name in schema[relation.db][relation.name] if name in labels)
+        if not columns:
+            continue
+        physical = relation.copy()
+        physical.set("alias", None)
+        projection = exp.Star(replace=[_masked_column(name) for name in columns])
+        source = exp.select(projection).from_(physical).subquery(relation.alias_or_name)
+        if alias := relation.args.get("alias"):
+            source.set("alias", alias.copy())
+        relation.replace(source)
+    return _CheckedSelect(qualified, _relations(qualified), checked.capped)
+
+
+def _masked_column(name: str) -> exp.Alias:
+    """Bind a NULL to the source column's type so downstream SQL remains usable."""
+    value = exp.Case(
+        ifs=[exp.If(this=exp.true(), true=exp.Null())], default=exp.column(name, quoted=True)
+    )
+    return exp.Alias(this=value, alias=exp.to_identifier(name, quoted=True))
 
 
 def _checked_select(sql: str) -> _CheckedSelect:
@@ -253,17 +312,23 @@ def _check_plan(plan: QueryResult, catalog: str, budget: int) -> None:
         operators = _PLAN.validate_json(raw)
         if not operators:
             _reject("plan", "the warehouse did not produce a physical query plan")
-        allowed_prefixes = tuple(f"{catalog}.{schema}." for schema in sorted(_SCHEMAS))
         while operators:
             operator = operators.pop()
             table = operator.extra_info.get("Table")
-            if isinstance(table, str) and not table.startswith(allowed_prefixes):
-                _reject("schema", "the query plan reads outside the permitted warehouse schemas")
+            if isinstance(table, str):
+                relation = parse_one(table, read=_DIALECT, into=exp.Table)
+                if (
+                    relation.catalog.lower() != catalog.lower()
+                    or relation.db.lower() not in _SCHEMAS
+                ):
+                    _reject(
+                        "schema", "the query plan reads outside the permitted warehouse schemas"
+                    )
             estimate = operator.extra_info.get("Estimated Cardinality")
             if isinstance(estimate, (str, int)) and int(estimate) > budget:
                 _reject("cost", "the query plan exceeds the estimated row budget")
             operators.extend(operator.children)
-    except ValueError:
+    except (SqlglotError, ValueError):
         _reject("plan", "the warehouse returned an invalid physical query plan")
 
 

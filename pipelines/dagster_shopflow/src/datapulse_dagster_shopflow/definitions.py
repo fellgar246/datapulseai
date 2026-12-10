@@ -14,6 +14,9 @@ from datapulse_dagster_shopflow.schedules import (
     shopflow_job,
     simulator_tick_sensor,
 )
+from datapulse_simulator.entities import Customer, pii_columns
+
+_CUSTOMER_PII = pii_columns(Customer)
 
 defs = Definitions(
     assets=[*RAW_ASSETS, shopflow_dbt],
@@ -32,6 +35,7 @@ defs = Definitions(
                 for spec in assets.specs
             },
             manifest_path=dbt_project.manifest_path,
+            pii_columns={"raw.customers": _CUSTOMER_PII, "staging.stg_customers": _CUSTOMER_PII},
         ),
         "payments_api_url": resources.payments_api_url,
         "landing_dir": resources.landing_dir,
