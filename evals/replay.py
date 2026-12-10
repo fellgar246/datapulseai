@@ -140,6 +140,7 @@ def replay(seed: int, scenarios: Sequence[Scenario], ticks: int) -> Replay:
             DATAPULSE_SIM_STATE_PATH=str(settings.state_path),
             DATAPULSE_LANDING_DIR=str(settings.landing_dir),
             DATAPULSE_INCIDENT_MIN_SEVERITY="medium",
+            DATAPULSE_INCIDENT_GROUP_WINDOW_TICKS="3",
         )
         pipeline = database.engine_for("datapulse_pipeline")
         sources = database.engine_for("datapulse_simulator")
@@ -205,29 +206,39 @@ def _read_results(
 ) -> Replay:
     with Session(engine) as session:
         checks = [
-            Check(tick, dataset, rule, kind, status)
-            for tick, dataset, rule, kind, status in session.execute(
+            Check(tick, dataset, rule, kind, status, str(incident) if incident else None, root)
+            for tick, dataset, rule, kind, status, incident, root in session.execute(
                 select(
                     PipelineRun.tick,
                     Dataset.node_id,
                     QualityRule.rule_key,
                     QualityRule.rule_type,
                     CheckResult.status,
+                    CheckResult.incident_id,
+                    Incident.candidate_root_node,
                 )
                 .select_from(CheckResult)
                 .join(PipelineRun, PipelineRun.id == CheckResult.pipeline_run_id)
                 .join(Dataset, Dataset.id == CheckResult.dataset_id)
                 .join(QualityRule, QualityRule.id == CheckResult.rule_id)
+                .outerjoin(Incident, Incident.id == CheckResult.incident_id)
             )
             if tick is not None
         ]
         anomalies = [
-            Signal(tick, dataset, kind, "anomaly")
-            for tick, dataset, kind in session.execute(
-                select(PipelineRun.tick, Dataset.node_id, Anomaly.kind)
+            Signal(tick, dataset, kind, "anomaly", str(incident) if incident else None, root)
+            for tick, dataset, kind, incident, root in session.execute(
+                select(
+                    PipelineRun.tick,
+                    Dataset.node_id,
+                    Anomaly.kind,
+                    Anomaly.incident_id,
+                    Incident.candidate_root_node,
+                )
                 .select_from(Anomaly)
                 .join(PipelineRun, PipelineRun.id == Anomaly.first_run_id)
                 .join(Dataset, Dataset.id == Anomaly.dataset_id)
+                .outerjoin(Incident, Incident.id == Anomaly.incident_id)
             )
             if tick is not None
         ]

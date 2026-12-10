@@ -19,6 +19,7 @@ from datapulse_core.db.tables import (
 )
 from datapulse_core.errors import NotFoundError
 from datapulse_core.events import incident_opened_event, incident_status_changed_event, stage_event
+from datapulse_core.incidents.grouping import match_lineage
 from datapulse_core.incidents.state_machine import ActorType, validate_transition
 from datapulse_core.models import IncidentStatus, Severity, literal_values
 
@@ -30,14 +31,17 @@ _SEVERITY_RANK = {severity: rank for rank, severity in enumerate(literal_values(
 class IncidentService:
     """Persist incident changes and their timeline entries as one unit of work."""
 
-    def __init__(self, minimum_severity: Severity = "medium") -> None:
+    def __init__(
+        self, minimum_severity: Severity = "medium", *, group_window_ticks: int = 3
+    ) -> None:
         minimum_rank = _SEVERITY_RANK[minimum_severity]
         self._eligible_severities = tuple(
             severity for severity, rank in _SEVERITY_RANK.items() if rank >= minimum_rank
         )
+        self._group_window_ticks = group_window_ticks
 
     def record_run_signals(self, session: Session, run: PipelineRun) -> Incident | None:
-        """Link qualifying unassigned signals from this run to the dataset's active incident."""
+        """Link qualifying unassigned signals from this run to an active incident."""
         lock_dataset(session, run.dataset_id)
         signals: list[Signal] = [
             *session.scalars(
@@ -63,14 +67,24 @@ class IncidentService:
             return None
 
         dataset = session.scalars(select(Dataset.node_id).where(Dataset.id == run.dataset_id)).one()
-        incident = _active_incident(session, run.dataset_id)
+        match = match_lineage(session, run, dataset, self._group_window_ticks)
+        incident = match.incident if match else _active_incident(session, run.dataset_id)
+        root_change: dict[str, str | None] = {}
+        if match and match.promote_root:
+            root_change = {
+                "previous_candidate_root": match.incident.candidate_root_node,
+                "candidate_root": dataset,
+            }
+            match.incident.candidate_root_node = dataset
         for signal in sorted(signals, key=lambda item: (item.created_at, item.id)):
-            payload = {
+            payload: dict[str, object] = {
                 "dataset": dataset,
                 "signal_id": str(signal.id),
                 "signal_type": "anomaly" if isinstance(signal, Anomaly) else "check_result",
                 "severity": signal.severity,
+                **root_change,
             }
+            root_change.clear()
             if incident is None:
                 incident = Incident(
                     title=f"Data quality incident on {dataset}",

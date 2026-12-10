@@ -105,14 +105,18 @@ with session_scope(factory) as session:
 Dagster calls `IncidentService.record_run_signals(session, run)` before the
 transaction that saves the run and its signals commits. Open anomalies and
 failed checks qualify at or above `DATAPULSE_INCIDENT_MIN_SEVERITY`, which
-defaults to `medium`. The service links them to an active incident for the
-same dataset or opens one. It records severity increases on attachment and
-keeps existing links when a run is retried.
+defaults to `medium`. The service looks for a related active incident, then an
+active incident for the same dataset. It opens an incident when neither match
+exists. Attachments record any increase in severity. Retries keep existing links.
 
-Incident grouping uses the datasets of linked signals. The candidate root can
-change during investigation while the original signals remain attached. A
-resolved incident stays in the timeline, and a subsequent qualifying signal
-can open another incident.
+Cross-dataset grouping follows relation lineage. A recent signal on an upstream
+dataset can link a downstream signal to its incident. A newly signaled ancestor
+can also join an active downstream incident and promote its candidate root
+before an investigation records a hypothesis. The attachment records the old and
+new roots in the timeline. `DATAPULSE_INCIDENT_GROUP_WINDOW_TICKS` sets the maximum
+distance between the two signals and defaults to `3`. Untagged materializations
+use their shared orchestration run ID as the window. A resolved incident stays
+in the timeline, and a subsequent qualifying signal can open another incident.
 
 `IncidentService.transition()` validates the requested state and actor type
 against the current state under a row lock. Pass the caller's actor identifier

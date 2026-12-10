@@ -13,6 +13,8 @@ from datapulse_core.db.tables import (
     Dataset,
     Incident,
     IncidentEvent,
+    LineageEdge,
+    LineageNode,
     PipelineRun,
     QualityRule,
 )
@@ -26,18 +28,19 @@ pytestmark = pytest.mark.integration
 START = datetime(2026, 1, 5, tzinfo=UTC)
 
 
-def _dataset(session: Session, name: str) -> UUID:
-    dataset = Dataset(node_id=f"raw.{name}", layer="raw", name=name)
+def _dataset(session: Session, name: str, *, layer: str = "raw") -> UUID:
+    dataset = Dataset(node_id=f"{layer}.{name}", layer=layer, name=name)
     session.add(dataset)
     session.flush()
     return dataset.id
 
 
-def _run(session: Session, dataset_id: UUID, key: str) -> PipelineRun:
+def _run(session: Session, dataset_id: UUID, key: str, *, tick: int | None = None) -> PipelineRun:
     run = PipelineRun(
         dataset_id=dataset_id,
         asset_key=key,
         external_run_id=key,
+        tick=tick,
         started_at=START,
         finished_at=START,
         status="succeeded",
@@ -73,6 +76,32 @@ def _timeline(session: Session, incident_id: UUID) -> list[IncidentEvent]:
             .order_by(IncidentEvent.created_at, IncidentEvent.id)
         )
     )
+
+
+def _dependencies(session: Session, *edges: tuple[str, str]) -> None:
+    nodes = {}
+    for node_id in {node for edge in edges for node in edge}:
+        layer = node_id.partition(".")[0]
+        nodes[node_id] = LineageNode(
+            node_id=node_id, layer=layer, kind="source" if layer == "source" else "table"
+        )
+    session.add_all(nodes.values())
+    session.flush()
+    session.add_all(
+        LineageEdge(upstream_id=nodes[a].id, downstream_id=nodes[b].id, origin="dbt")
+        for a, b in edges
+    )
+
+
+def _record_signal(
+    session: Session, service: IncidentService, dataset_id: UUID, tick: int, severity: Severity
+) -> Incident:
+    run = _run(session, dataset_id, f"grouping-{dataset_id}-{tick}", tick=tick)
+    signal = _anomaly(session, run, severity)
+    incident = service.record_run_signals(session, run)
+    assert incident is not None
+    assert signal.incident_id == incident.id
+    return incident
 
 
 def test_existing_dataset_links_drive_grouping_through_resolution(migrated: Database) -> None:
@@ -165,7 +194,8 @@ def test_existing_dataset_links_drive_grouping_through_resolution(migrated: Data
         pipeline.dispose()
 
 
-def test_simultaneous_runs_open_only_one_incident(migrated: Database) -> None:
+@pytest.mark.parametrize("across_lineage", [False, True])
+def test_simultaneous_runs_open_only_one_incident(migrated: Database, across_lineage: bool) -> None:
     pipeline = migrated.engine_for("datapulse_pipeline")
     start = Barrier(2)
 
@@ -179,8 +209,17 @@ def test_simultaneous_runs_open_only_one_incident(migrated: Database) -> None:
 
     try:
         with Session(pipeline) as session, session.begin():
-            dataset = _dataset(session, "incident_service_concurrent")
-            runs = [_run(session, dataset, f"incident-concurrent-{index}") for index in (1, 2)]
+            name = "concurrent_lineage" if across_lineage else "concurrent_dataset"
+            upstream = _dataset(session, name)
+            downstream = upstream
+            if across_lineage:
+                downstream = _dataset(session, name, layer="staging")
+                _dependencies(session, (f"raw.{name}", f"staging.{name}"))
+            runs = [
+                _run(session, upstream, f"{name}-1"),
+                _run(session, downstream, f"{name}-2"),
+            ]
+            runs[1].external_run_id = runs[0].external_run_id
             run_ids = [run.id for run in runs]
             for run in runs:
                 _anomaly(session, run, "high")
@@ -189,10 +228,73 @@ def test_simultaneous_runs_open_only_one_incident(migrated: Database) -> None:
             first, second = pool.map(register, run_ids)
         assert first == second
         with Session(pipeline) as session:
+            assert session.get_one(Incident, first).candidate_root_node == f"raw.{name}"
             assert [event.event_type for event in _timeline(session, first)] == [
                 "incident.opened",
                 "incident.signal_attached",
             ]
+    finally:
+        pipeline.dispose()
+
+
+def test_lineage_groups_only_through_ancestors_with_recent_signals(migrated: Database) -> None:
+    pipeline = migrated.engine_for("datapulse_pipeline")
+    service = IncidentService(group_window_ticks=2)
+    try:
+        with Session(pipeline) as session, session.begin():
+            orders = _dataset(session, "group_window_orders")
+            staging = _dataset(session, "group_window_orders", layer="staging")
+            mart = _dataset(session, "group_window_revenue", layer="marts")
+            late = _dataset(session, "group_window_late", layer="marts")
+            sibling = _dataset(session, "group_window_sibling")
+            _dependencies(
+                session,
+                ("source.group_window_orders", "raw.group_window_orders"),
+                ("source.group_window_orders", "raw.group_window_sibling"),
+                ("raw.group_window_orders", "staging.group_window_orders"),
+                ("staging.group_window_orders", "marts.group_window_revenue"),
+                ("raw.group_window_orders", "marts.group_window_late"),
+            )
+
+            main = _record_signal(session, service, orders, 30, "high")
+            assert _record_signal(session, service, staging, 32, "medium").id == main.id
+            # The intermediate node saw the fault within two ticks, even after the root aged out.
+            assert _record_signal(session, service, mart, 34, "critical").id == main.id
+            assert _record_signal(session, service, late, 33, "medium").id != main.id
+            assert _record_signal(session, service, sibling, 31, "high").id != main.id
+
+            assert main.candidate_root_node == "raw.group_window_orders"
+            assert main.severity == "critical"
+            assert [event.payload["dataset"] for event in _timeline(session, main.id)] == [
+                "raw.group_window_orders",
+                "staging.group_window_orders",
+                "marts.group_window_revenue",
+            ]
+    finally:
+        pipeline.dispose()
+
+
+def test_late_upstream_signal_promotes_the_candidate_root(migrated: Database) -> None:
+    pipeline = migrated.engine_for("datapulse_pipeline")
+    service = IncidentService()
+    try:
+        with Session(pipeline) as session, session.begin():
+            upstream = _dataset(session, "group_late_orders")
+            downstream = _dataset(session, "group_late_orders", layer="staging")
+            _dependencies(session, ("raw.group_late_orders", "staging.group_late_orders"))
+            opened = _record_signal(session, service, downstream, 40, "medium")
+            incident_id = opened.id
+            assert opened.candidate_root_node == "staging.group_late_orders"
+
+        with Session(pipeline) as session, session.begin():
+            attached = _record_signal(session, service, upstream, 41, "high")
+            assert attached.id == incident_id
+            assert attached.candidate_root_node == "raw.group_late_orders"
+            opened_event, attached_event = _timeline(session, incident_id)
+            assert opened_event.event_type == "incident.opened"
+            assert attached_event.event_type == "incident.signal_attached"
+            assert attached_event.payload["previous_candidate_root"] == "staging.group_late_orders"
+            assert attached_event.payload["candidate_root"] == "raw.group_late_orders"
     finally:
         pipeline.dispose()
 

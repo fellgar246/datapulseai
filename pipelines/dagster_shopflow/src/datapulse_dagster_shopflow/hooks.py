@@ -416,12 +416,16 @@ def pipeline_metadata_resource(
 ) -> ResourceDefinition:
     @resource(required_resource_keys={"pipeline_db", "task_queue", "warehouse"})
     def pipeline_metadata(context: InitResourceContext) -> PipelineMetadata:
+        incident_settings = load_incident_settings()
         metadata = PipelineMetadata(
             context.resources.pipeline_db,
             context.resources.task_queue,
             context.resources.warehouse,
             QualityRunner(load_rules()),
-            incidents=IncidentService(load_incident_settings().incident_min_severity),
+            incidents=IncidentService(
+                incident_settings.incident_min_severity,
+                group_window_ticks=incident_settings.incident_group_window_ticks,
+            ),
         )
         dbt_rules = load_dbt_rules(manifest_path) if manifest_path is not None else ()
         dbt_lineage = load_dbt_lineage(manifest_path) if manifest_path is not None else None

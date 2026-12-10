@@ -127,9 +127,12 @@ def test_role_privileges_match_the_expected_matrix(admin: Engine, role: str) -> 
 
 @pytest.mark.parametrize(
     ("table", "writable"),
-    [("check_results", {"incident_id", "updated_at"}), ("incidents", {"severity", "updated_at"})],
+    [
+        ("check_results", {"incident_id", "updated_at"}),
+        ("incidents", {"candidate_root_node", "severity", "updated_at"}),
+    ],
 )
-def test_pipeline_can_only_update_incident_association_and_severity_columns(
+def test_pipeline_can_only_update_columns_used_to_group_incident_signals(
     admin: Engine, table: str, writable: set[str]
 ) -> None:
     query = text("select has_column_privilege('datapulse_pipeline', :table, :column, 'UPDATE')")

@@ -15,6 +15,8 @@ class Signal:
     dataset: str
     kind: str
     source: str
+    incident_id: str | None = None
+    candidate_root: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -24,6 +26,15 @@ class Check:
     rule: str
     kind: str
     status: str
+    incident_id: str | None = None
+    candidate_root: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class IncidentAttribution:
+    incident_id: str
+    candidate_root: str | None
+    datasets: tuple[str, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -34,6 +45,7 @@ class Trial:
     last_fault_tick: int | None
     deadline_ticks: int
     detection: Signal | None = None
+    incidents: tuple[IncidentAttribution, ...] = ()
     delay_ticks: int | None = field(init=False)
     detected_in_time: bool = field(init=False)
 
@@ -67,6 +79,7 @@ class DetectionMetrics:
     false_positives: int
     false_positive_rate: float | None
     mttd_ticks: float | None
+    mean_incidents_per_fault: float | None
 
 
 def score_seed(
@@ -85,7 +98,11 @@ def score_seed(
     signals = sorted(
         [
             *anomalies,
-            *(Signal(c.tick, c.dataset, c.kind, "check") for c in checks if c.status == "failed"),
+            *(
+                Signal(c.tick, c.dataset, c.kind, "check", c.incident_id, c.candidate_root)
+                for c in checks
+                if c.status == "failed"
+            ),
         ],
         key=lambda signal: (signal.tick, signal.dataset, signal.kind, signal.source),
     )
@@ -101,17 +118,27 @@ def score_seed(
         datasets = {".".join(node.split(".")[:2]) for record in records for node in record.affected}
         for dataset in datasets:
             fault_windows[dataset].append((first, last + budget))
-        match = next(
-            (
-                signal
-                for signal in signals
-                if first <= signal.tick <= last + budget
-                and signal.dataset in datasets
-                and signal.kind in scenario.expected.detection_kinds
-            ),
-            None,
+        matches = [
+            signal
+            for signal in signals
+            if first <= signal.tick <= last + budget
+            and signal.dataset in datasets
+            and signal.kind in scenario.expected.detection_kinds
+        ]
+        by_incident: dict[str, tuple[str | None, set[str]]] = {}
+        for signal in matches:
+            if signal.incident_id is not None:
+                _, names = by_incident.setdefault(
+                    signal.incident_id, (signal.candidate_root, set())
+                )
+                names.add(signal.dataset)
+        incidents = tuple(
+            IncidentAttribution(incident_id, root, tuple(sorted(names)))
+            for incident_id, (root, names) in sorted(by_incident.items())
         )
-        trials.append(Trial(seed, scenario.id, first, last, budget, match))
+        trials.append(
+            Trial(seed, scenario.id, first, last, budget, next(iter(matches), None), incidents)
+        )
 
     false_positives: list[Check] = []
     attributable: set[tuple[str, str]] = set()
@@ -132,6 +159,9 @@ def aggregate(results: Sequence[SeedResult]) -> DetectionMetrics:
     trials = [trial for result in results for trial in result.trials]
     on_time = sum(trial.detected_in_time for trial in trials)
     delays = [delay for trial in trials if (delay := trial.delay_ticks) is not None]
+    incident_counts = [
+        len(trial.incidents) for trial in trials if trial.first_fault_tick is not None
+    ]
     checks = sum(result.checks for result in results)
     errors = sum(result.check_errors for result in results)
     false_positives = sum(len(result.false_positives) for result in results)
@@ -144,4 +174,5 @@ def aggregate(results: Sequence[SeedResult]) -> DetectionMetrics:
         false_positives,
         false_positives / checks if checks else None,
         mean(delays) if delays else None,
+        mean(incident_counts) if incident_counts else None,
     )

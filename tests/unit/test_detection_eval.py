@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
-from evals.metrics.detection import Check, Signal, aggregate, score_seed
+from evals.metrics.detection import Check, IncidentAttribution, Signal, aggregate, score_seed
 from evals.replay import SCENARIOS_DIR, Replay
 from evals.run_evals import Report, Thresholds
 
@@ -116,3 +116,32 @@ def test_report_gate_and_output(tmp_path: Path) -> None:
     assert payload["dirty"] is True
     assert payload["replays"][0]["detections"]["trials"][0]["delay_ticks"] == 0
     assert payload["replays"][0]["detections"]["false_positives"][0]["rule"] == "late"
+
+
+def test_counts_incident_ids_once_per_effective_fault() -> None:
+    catalog = load_scenarios(SCENARIOS_DIR)
+    drift = catalog["schema_drift_amount"]
+    fanout = catalog["revenue_join_fanout"]
+    absent = catalog["late_payments"]
+    root, downstream = "raw.orders", "staging.stg_orders"
+    result = score_seed(
+        42,
+        [drift, fanout, absent],
+        [
+            _fault(drift.id, 30, root),
+            _fault(drift.id, 31, downstream),
+            _fault(fanout.id, 42, "marts.daily_revenue", commit="fixture"),
+        ],
+        [Check(42, "marts.daily_revenue", "fanout", "reconciliation", "passed", "ignored")],
+        [
+            Signal(30, root, "schema_change", "anomaly", "incident-a", root),
+            Signal(31, downstream, "null_rate", "anomaly", "incident-a", root),
+            Signal(32, root, "volume", "anomaly", "unrelated-kind", root),
+            Signal(38, downstream, "null_rate", "anomaly", "outside-window", root),
+        ],
+    )
+
+    trial = result.trials[0]
+    assert trial.incidents == (IncidentAttribution("incident-a", root, (root, downstream)),)
+    assert aggregate([result]).mean_incidents_per_fault == 0.5
+    assert aggregate([]).mean_incidents_per_fault is None

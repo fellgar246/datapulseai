@@ -96,6 +96,9 @@ class IncidentSettings(_DataPulseSettings):
     incident_min_severity: Severity = "medium"
     """Lowest severity that opens or attaches to an incident."""
 
+    incident_group_window_ticks: PositiveInt = 3
+    """Maximum tick distance between related incident signals."""
+
 
 class EventSettings(_DataPulseSettings):
     """Configuration for the domain event relay."""
@@ -173,9 +176,6 @@ class Settings(ShopFlowSettings, EventSettings, OpenLineageSettings):
     """Hypotheses below this confidence are escalated to a human instead of proposed."""
 
     embeddings_provider: EmbeddingsProviderName = "local"
-
-    incident_group_window_ticks: PositiveInt = 3
-    """Pipeline ticks within which related anomalies are grouped into one incident."""
 
     otel_endpoint: HttpUrl | None = None
     """OTLP collector endpoint; tracing export is disabled when unset."""

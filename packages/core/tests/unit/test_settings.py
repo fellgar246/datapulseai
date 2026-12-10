@@ -96,7 +96,10 @@ def test_loads_the_incident_threshold_without_connection_settings(
 ) -> None:
     assert load_incident_settings(env_file=None).incident_min_severity == "medium"
     clean_env.setenv("DATAPULSE_INCIDENT_MIN_SEVERITY", "high")
-    assert load_incident_settings(env_file=None).incident_min_severity == "high"
+    clean_env.setenv("DATAPULSE_INCIDENT_GROUP_WINDOW_TICKS", "2")
+    settings = load_incident_settings(env_file=None)
+    assert settings.incident_min_severity == "high"
+    assert settings.incident_group_window_ticks == 2
 
 
 @pytest.mark.unit
@@ -154,6 +157,7 @@ def test_invalid_value_names_the_variable(required_env: pytest.MonkeyPatch) -> N
         ("DATAPULSE_AGENT_MAX_STEPS", "0"),
         ("DATAPULSE_AGENT_MIN_CONFIDENCE", "1.5"),
         ("DATAPULSE_INCIDENT_MIN_SEVERITY", "urgent"),
+        ("DATAPULSE_INCIDENT_GROUP_WINDOW_TICKS", "0"),
         ("DATAPULSE_DB_URL", "mysql://localhost/datapulse"),
     ],
 )

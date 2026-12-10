@@ -82,6 +82,9 @@ class Report:
             f"| Mean time to detect | {_display(metrics.mttd_ticks, '.2f')} ticks | "
             f"≤ {self.thresholds['mttd_ticks']:g} ticks | {self._status('mttd_ticks')} |",
             "",
+            "Mean incidents per effective fault "
+            f"{_display(metrics.mean_incidents_per_fault, '.2f')} (target 1.0 to 1.2).",
+            "",
             f"Excluded {metrics.check_errors} checks with execution errors.",
             "",
             "## Replays",
@@ -99,8 +102,9 @@ class Report:
                 "",
                 "## Scenario results",
                 "",
-                "| Seed | Scenario | Fault tick | Signal tick | Delay | Limit | Signal | Result |",
-                "|---:|---|---:|---:|---:|---:|---|---|",
+                "| Seed | Scenario | Fault tick | Signal tick | Delay | Limit | Signal | Result | "
+                "Incidents |",
+                "|---:|---|---:|---:|---:|---:|---|---|---:|",
             ]
         )
         for replayed in self.replays:
@@ -112,13 +116,16 @@ class Report:
                     else "—"
                 )
                 outcome = "On time" if trial.detected_in_time else "Missed deadline"
+                incident_count = len(trial.incidents)
                 if trial.first_fault_tick is None:
                     outcome = "No effective injection"
+                    incident_count = None
                 lines.append(
                     f"| {trial.seed} | `{trial.scenario}` | {_display(trial.first_fault_tick)} | "
                     f"{_display(detection.tick if detection else None)} | "
                     f"{_display(trial.delay_ticks)} | "
-                    f"{trial.deadline_ticks} | {evidence} | {outcome} |"
+                    f"{trial.deadline_ticks} | {evidence} | {outcome} | "
+                    f"{_display(incident_count)} |"
                 )
         return "\n".join(lines) + "\n"
 
@@ -190,7 +197,8 @@ def main() -> int:
     print(
         f"Recall {metrics.recall:.2%}, "
         f"false-positive rate {_display(metrics.false_positive_rate, '.2%')}, "
-        f"MTTD {_display(metrics.mttd_ticks, '.2f')} ticks"
+        f"MTTD {_display(metrics.mttd_ticks, '.2f')} ticks, "
+        f"mean incidents per fault {_display(metrics.mean_incidents_per_fault, '.2f')}"
     )
     return 0 if report.passed else 1
 
