@@ -6,6 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
+from datapulse_agents.guardrails.sql import validate_sql
 from datapulse_api.main import create_app
 from datapulse_core.db.tables import (
     Anomaly,
@@ -15,6 +16,7 @@ from datapulse_core.db.tables import (
     PipelineRun,
     QualityRule,
 )
+from datapulse_core.errors import InvalidInputError
 from datapulse_core.settings import Settings
 from datapulse_core.testing.postgres import Database
 
@@ -70,6 +72,7 @@ def test_scrape_counts_observations_across_transactions(migrated: Database) -> N
                 "# TYPE datapulse_checks_total counter",
                 "# TYPE datapulse_anomalies_total counter",
                 "# TYPE datapulse_incidents_open gauge",
+                "# TYPE datapulse_guardrail_violations_total counter",
             }
             assert all(
                 f'datapulse_incidents_open{{severity="{severity}"}}' in before
@@ -164,5 +167,10 @@ def test_scrape_counts_observations_across_transactions(migrated: Database) -> N
             assert updated[succeeded] == 2
             assert updated[high] == before[high]
             assert updated[anomaly_series] == current[anomaly_series]
+            with pytest.raises(InvalidInputError, match="one SELECT"):
+                validate_sql("DELETE FROM raw.orders")
+            _, rejected = _scrape(client)
+            violations = 'datapulse_guardrail_violations_total{rule="statement"}'
+            assert rejected[violations] == updated[violations] + 1
     finally:
         engine.dispose()

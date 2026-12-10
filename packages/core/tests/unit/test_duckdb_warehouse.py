@@ -167,6 +167,23 @@ def test_read_only_warehouse_rejects_writes(tmp_path: Path) -> None:
             read_only.execute("insert into t values (2)")
 
 
+def test_agent_warehouse_locks_read_only_and_external_access_settings(tmp_path: Path) -> None:
+    path = tmp_path / "warehouse.duckdb"
+    with DuckDBWarehouse(path) as writable:
+        writable.execute("create table fixture as select 1 as x")
+
+    with DuckDBWarehouse.for_agent(path) as reader:
+        settings = reader.query(
+            """select current_setting('access_mode'), current_setting('enable_external_access'),
+                      current_setting('autoload_known_extensions'),
+                      current_setting('lock_configuration')"""
+        )
+        assert settings.rows == (("read_only", False, False, True),)
+        with pytest.raises(WarehouseError, match="read-only"):
+            reader.execute("update fixture set x = 2")
+        assert reader.query("select x from fixture").rows == ((1,),)
+
+
 def test_operations_after_close_fail(tmp_path: Path) -> None:
     wh = DuckDBWarehouse(tmp_path / "w.duckdb")
     wh.close()

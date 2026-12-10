@@ -29,8 +29,9 @@ Scrape `GET /metrics` on the internal API address. The endpoint uses the [Promet
 | `datapulse_checks_total` | Counter | `dataset`, `rule_type`, `status`, `severity` | Recorded check results. |
 | `datapulse_anomalies_total` | Counter | `dataset`, `kind` | Recorded anomaly episodes, including resolved episodes. An episode counts once across repeated occurrences. |
 | `datapulse_incidents_open` | Gauge | `severity` | Unresolved incidents, with a zero for any severity that has none. |
+| `datapulse_guardrail_violations_total` | Counter | `rule` | Rejected agent SQL queries in the process serving the scrape. |
 
-The `dataset` label is the lineage node ID. Counter series appear when their first matching row is committed. Counts survive API restarts and reflect the history retained in PostgreSQL. A database failure returns an HTTP error for the scrape.
+The `dataset` label is the lineage node ID. Persisted counter series appear when their first matching row is committed, and their counts reflect the history retained in PostgreSQL. The guardrail counter starts at zero for each rule when the process starts. A database failure returns an HTTP error for the scrape.
 
 ## Simulator
 

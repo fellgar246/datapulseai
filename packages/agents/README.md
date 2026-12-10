@@ -35,3 +35,13 @@ The Claude adapter uses the Messages API and standard service tier. It exposes t
 `LLMUsage.input_tokens` includes uncached tokens, cache reads and cache writes. `cost_usd` uses the separate rates for uncached input, output, cache reads and the two cache write lifetimes. Models with long-context pricing select the rate band using the full input token count. Replay returns the usage and cost captured when the cassette was recorded. [Claude API pricing](https://platform.claude.com/docs/en/about-claude/pricing)
 
 The bundled [`prices.toml`](src/datapulse_agents/llm/prices.toml) supplies standard rates in USD per million tokens for the default models. Set `DATAPULSE_LLM_PRICING_PATH` to a TOML price book to override rates or configure another model. Add a `[models.<model-id>.rates]` table for each model used in live or record mode. Use `supports_temperature = false` in its model table when the API requires omitting that parameter.
+
+## Agent SQL
+
+`datapulse_worker.warehouse.build_agent_sql_reader(settings)` supplies the worker with a restricted DuckDB reader. Call its `query(sql)` method to validate and execute an agent query. `validate_sql(sql)` renders a normalized query with its effective limit for display or review.
+
+Queries use a single `SELECT` with explicitly qualified tables and views in `raw`, `staging`, or `marts`. CTEs and set operations made of `SELECT` queries are supported. Functions are limited to approved analytic built-ins. The reader resolves relations in the current warehouse catalog and checks physical scan sources in the query plan.
+
+The reader returns up to 200 rows, preserves a smaller explicit limit and sets `truncated` when an automatic cap cuts the result. The default budget allows five seconds across warehouse access, planning and execution and an estimated maximum of one million rows per plan operator. `AgentSqlReader` accepts time and row budget overrides at construction. [DuckDB query plans](https://duckdb.org/docs/guides/meta/explain)
+
+A rejected query carries its `rule` in the error context. Each rejection increments `datapulse_guardrail_violations_total{rule=...}` in the process handling the query. SQL and result values are excluded from the counter.

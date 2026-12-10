@@ -1,6 +1,7 @@
 """Prometheus counters and gauges derived from committed metadata."""
 
 from collections.abc import Iterable
+from threading import Lock
 from typing import Literal
 
 from sqlalchemy import func, select
@@ -16,9 +17,18 @@ from datapulse_core.db.tables import (
 )
 from datapulse_core.models import Severity, literal_values
 
-__all__ = ["render_metrics"]
+__all__ = ["GuardrailRule", "record_guardrail_violation", "render_metrics"]
 
 _LABEL_ESCAPES = str.maketrans({"\\": "\\\\", "\n": "\\n", '"': '\\"'})
+GuardrailRule = Literal["cost", "function", "limit", "plan", "schema", "statement", "timeout"]
+_guardrail_counts = dict.fromkeys(literal_values(GuardrailRule), 0)
+_guardrail_lock = Lock()
+
+
+def record_guardrail_violation(rule: GuardrailRule) -> None:
+    """Increment the process-local counter for a SQL guardrail rejection."""
+    with _guardrail_lock:
+        _guardrail_counts[rule] += 1
 
 
 def render_metrics(session: Session) -> str:
@@ -57,6 +67,9 @@ def render_metrics(session: Session) -> str:
     ):
         incidents[severity] = count
 
+    with _guardrail_lock:
+        guardrails = tuple(_guardrail_counts.items())
+
     lines = [
         *_metric(
             "datapulse_pipeline_runs_total",
@@ -88,6 +101,13 @@ def render_metrics(session: Session) -> str:
             "Unresolved incidents.",
             ("severity",),
             (((severity,), count) for severity, count in incidents.items()),
+        ),
+        *_metric(
+            "datapulse_guardrail_violations_total",
+            "counter",
+            "Agent SQL guardrail rejections in this process.",
+            ("rule",),
+            (((rule,), count) for rule, count in guardrails),
         ),
     ]
     return "\n".join(lines) + "\n"

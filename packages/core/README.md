@@ -158,7 +158,7 @@ Domain code talks to the outside world only through the protocols in `datapulse_
 - `query(..., limit=n)` pushes the limit into the query and reports `truncated` when more rows existed.
 - `query(..., timeout_s=s)` interrupts the query after `s` seconds and raises `QueryTimeoutError`; the connection stays usable.
 - `clone_partition(table, PartitionSpec({...}), "sandbox")` copies matching rows into an independent table and refuses to write into `raw`, `staging`, `marts` or `sim`.
-- `read_only=True` opens the file without write access, which is how agents connect.
+- `read_only=True` opens the database file without write access. Agent readers use `DuckDBWarehouse.for_agent(path)`, which also disables external access and automatic extension loading and locks the connection configuration.
 - Schema, table and column names are validated as plain identifiers before they reach SQL; values are always bound as parameters.
 
 ```python

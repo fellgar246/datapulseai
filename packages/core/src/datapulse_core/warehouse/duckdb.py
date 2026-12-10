@@ -1,6 +1,6 @@
 """DuckDB implementation of the `Warehouse` protocol.
 
-Agents open the warehouse file with `read_only=True`; pipelines and the executor
+Agents open the warehouse file through `for_agent()`; pipelines and the executor
 open it read-write. DuckDB allows one read-write process per file at a time, so
 writers must coordinate through the orchestrator.
 """
@@ -16,6 +16,7 @@ from typing import Any, Self
 import duckdb
 
 from datapulse_core.errors import (
+    DependencyUnavailableError,
     InvalidInputError,
     NotFoundError,
     QueryTimeoutError,
@@ -188,15 +189,39 @@ class DuckDBWarehouse(_DuckDBSession):
     Args:
         path: Database file, or `":memory:"` for a private in-memory database.
         read_only: Open the file without write access; any write raises `WarehouseError`.
+        allow_external_access: Permit DuckDB to access external files and install extensions.
     """
 
-    def __init__(self, path: str | Path = ":memory:", *, read_only: bool = False) -> None:
+    def __init__(
+        self,
+        path: str | Path = ":memory:",
+        *,
+        read_only: bool = False,
+        allow_external_access: bool = True,
+    ) -> None:
         self.path = str(path)
         self.read_only = read_only
         self._connection: duckdb.DuckDBPyConnection | None = duckdb.connect(
-            self.path, read_only=read_only
+            self.path,
+            read_only=read_only,
+            config={}
+            if allow_external_access
+            else {
+                "enable_external_access": False,
+                "autoload_known_extensions": False,
+                "autoinstall_known_extensions": False,
+                "lock_configuration": True,
+            },
         )
         super().__init__(self._new_cursor)
+
+    @classmethod
+    def for_agent(cls, path: str | Path) -> Self:
+        """Open a warehouse reader with external access and extension loading disabled."""
+        try:
+            return cls(path, read_only=True, allow_external_access=False)
+        except duckdb.Error:
+            raise DependencyUnavailableError("could not open the agent warehouse") from None
 
     def close(self) -> None:
         """Close the connection; further calls raise `WarehouseError`."""
