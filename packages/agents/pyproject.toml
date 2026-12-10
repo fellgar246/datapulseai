@@ -3,8 +3,15 @@ name = "datapulse-agents"
 version = "0.1.0"
 description = "LangGraph agents (triage, root cause analysis, SQL, remediation) and their read-only tools."
 requires-python = ">=3.12,<3.13"
-dependencies = []
+dependencies = [
+    "datapulse-core",
+    "httpx>=0.29.0",
+    "pydantic>=2.14.4",
+]
 
 [build-system]
 requires = ["uv_build>=0.9,<0.10"]
 build-backend = "uv_build"
+
+[tool.uv.sources]
+datapulse-core = { workspace = true }

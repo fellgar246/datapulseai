@@ -259,6 +259,8 @@ class LLMResponse(_Frozen):
     usage: LLMUsage
     cost_usd: float = Field(ge=0.0)
     stop_reason: str | None = None
+    assistant_message: LLMMessage | None = None
+    """The assistant turn to append unchanged when continuing with tool results."""
 
 
 @runtime_checkable

@@ -164,6 +164,10 @@ class Settings(ShopFlowSettings, EventSettings, OpenLineageSettings):
     """Model for root cause analysis, SQL generation and remediation."""
     llm_model_fast: str = "claude-haiku-5-5"
     """Model for triage and rule suggestions."""
+    llm_cassette_dir: Path = Path("tests/cassettes")
+    """Directory containing recorded LLM completions."""
+    llm_pricing_path: Path | None = None
+    """Model pricing TOML. The LLM adapter uses bundled prices when omitted."""
     anthropic_api_key: SecretStr | None = Field(
         default=None, validation_alias=AliasChoices("ANTHROPIC_API_KEY")
     )

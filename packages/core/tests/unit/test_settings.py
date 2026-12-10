@@ -56,6 +56,8 @@ def test_loads_required_values_and_defaults(required_env: pytest.MonkeyPatch) ->
     assert settings.llm_mode == "replay"
     assert settings.llm_model_reasoning == "claude-sonnet-5-5"
     assert settings.llm_model_fast == "claude-haiku-5-5"
+    assert settings.llm_cassette_dir == Path("tests/cassettes")
+    assert settings.llm_pricing_path is None
     assert settings.anthropic_api_key is None
     assert settings.agent_max_steps == 20
     assert settings.agent_max_tokens == 200_000
@@ -73,6 +75,8 @@ def test_parses_typed_overrides(required_env: pytest.MonkeyPatch) -> None:
     required_env.setenv("DATAPULSE_ENV", "ci")
     required_env.setenv("DATAPULSE_AGENT_MAX_STEPS", "7")
     required_env.setenv("DATAPULSE_AGENT_MAX_COST_USD", "1.25")
+    required_env.setenv("DATAPULSE_LLM_CASSETTE_DIR", "/tmp/cassettes")
+    required_env.setenv("DATAPULSE_LLM_PRICING_PATH", "/tmp/model-prices.toml")
     required_env.setenv("DATAPULSE_WAREHOUSE_PATH", "/tmp/wh.duckdb")
     required_env.setenv("DATAPULSE_OTEL_ENDPOINT", "http://localhost:4317")
     required_env.setenv("DATAPULSE_DB_SIMULATOR_URL", "postgresql+psycopg://sim:pw@db/datapulse")
@@ -83,6 +87,8 @@ def test_parses_typed_overrides(required_env: pytest.MonkeyPatch) -> None:
     assert settings.env == "ci"
     assert settings.agent_max_steps == 7
     assert settings.agent_max_cost_usd == pytest.approx(1.25)
+    assert settings.llm_cassette_dir == Path("/tmp/cassettes")
+    assert settings.llm_pricing_path == Path("/tmp/model-prices.toml")
     assert settings.warehouse_path == Path("/tmp/wh.duckdb")
     assert str(settings.otel_endpoint) == "http://localhost:4317/"
     assert settings.db_simulator_url is not None

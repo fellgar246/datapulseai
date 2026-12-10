@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "request": {
+    "model": "claude-haiku-5-5",
+    "messages": [
+      {
+        "role": "user",
+        "content": "Reply with the word ready."
+      }
+    ],
+    "system": null,
+    "tools": [],
+    "max_tokens": 128,
+    "temperature": 0.0
+  },
+  "response": {
+    "model": "claude-haiku-5-5",
+    "content": "ready",
+    "tool_calls": [],
+    "usage": {
+      "input_tokens": 15,
+      "output_tokens": 4
+    },
+    "cost_usd": 3.5e-6,
+    "stop_reason": "end_turn",
+    "assistant_message": {
+      "role": "assistant",
+      "content": [
+        {
+          "type": "text",
+          "text": "ready"
+        }
+      ]
+    }
+  }
+}
