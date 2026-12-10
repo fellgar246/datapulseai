@@ -237,6 +237,7 @@ The dbt profile defaults to the repository's `data/warehouse.duckdb`. Set `DATAP
 | `make fmt` | Format the code and apply safe lint fixes |
 | `make typecheck` | Type-check with pyright (`strict` in `packages/` and `apps/`) |
 | `make test` | Run the test suite, excluding tests that call a real LLM |
+| `make test-critical` | Run the critical tests used by push and pull request CI |
 | `make test-llm` | Run only the tests marked `llm` (needs an API key) |
 | `make cov` | Run the tests with a coverage report; fails below 80% |
 | `make migrate` | Apply database migrations |
@@ -249,16 +250,15 @@ Tests are tagged with the `unit`, `integration`, `e2e` and `llm` markers, for ex
 
 ## Continuous integration
 
-[`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs on every pull request and on pushes to `main`:
+[`CI`](.github/workflows/ci.yml) runs on every push and pull request.
 
 | Job | What it checks |
 |---|---|
 | Lint and type-check | `make lint` (ruff, formatting, import rules), `make typecheck` and the pre-commit hooks |
 | Secret scan | gitleaks over the full git history |
-| Tests (ubuntu-latest) | `make cov` against a Postgres + pgvector service container bootstrapped with `init.sql` |
-| Tests (macos-latest) | `make cov`; database integration tests skip because macOS runners have no Docker |
+| Tests (ubuntu-latest) | `make test-critical` with PostgreSQL and pgvector. Covers migrations, database roles, SQL guardrails, API reads, incidents, agent tools and the ShopFlow pipeline. |
 
-Both test jobs fail if coverage of `packages/` and `apps/` drops below 80%. Third-party actions are pinned to commit SHAs.
+[`Full test suite`](.github/workflows/full-tests.yml) runs nightly at 02:17 in `America/Mexico_City` and on demand from GitHub Actions. Choose **Full test suite** and **Run workflow** to start it manually. Both jobs run `make cov` and require 80% coverage. Ubuntu runs the PostgreSQL integration tests and uploads `coverage.xml`. Tests that require PostgreSQL skip on the macOS runner. Third-party actions are pinned to commit SHAs.
 
 To run the integration tests against an existing database instead of a throwaway container, bootstrap it with `infra/docker/postgres/init.sql` and set `DATAPULSE_TEST_POSTGRES_URL` to its owner URL.
 

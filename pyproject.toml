@@ -57,7 +57,7 @@ dev = [
     "testcontainers[postgres]>=4.15.0",
 ]
 
-# Coverage of library and application code; `make cov` and CI fail below 80%.
+# Coverage of library and application code. `make cov` fails below 80%.
 [tool.coverage.run]
 source = ["packages", "apps", "pipelines"]
 omit = ["*/tests/*"]

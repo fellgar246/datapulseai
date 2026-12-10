@@ -2,9 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
   pull_request:
-  workflow_dispatch:
 
 permissions:
   contents: read
@@ -69,81 +67,4 @@ jobs:
 
   test-linux:
     name: Tests (ubuntu-latest, Postgres service)
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    services:
-      postgres:
-        image: pgvector/pgvector:pg16
-        env:
-          POSTGRES_DB: datapulse
-          POSTGRES_USER: datapulse_admin
-          POSTGRES_PASSWORD: admin-test
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U datapulse_admin -d datapulse"
-          --health-interval 5s
-          --health-timeout 3s
-          --health-retries 20
-    env:
-      # Integration tests use this database instead of starting their own container.
-      DATAPULSE_TEST_POSTGRES_URL: postgresql+psycopg://datapulse_admin:admin-test@localhost:5432/datapulse
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
-        with:
-          version-file: pyproject.toml
-          enable-cache: true
-
-      - name: Install dependencies
-        run: make install
-
-      - name: Bootstrap database roles
-        # Same script the local Docker Compose stack runs; the passwords match the
-        # integration test fixtures.
-        env:
-          PGPASSWORD: admin-test
-          DATAPULSE_DB_API_PASSWORD: api-test
-          DATAPULSE_DB_AGENT_PASSWORD: agent-test
-          DATAPULSE_DB_EXECUTOR_PASSWORD: executor-test
-          DATAPULSE_DB_PIPELINE_PASSWORD: pipeline-test
-          DATAPULSE_DB_SIMULATOR_PASSWORD: simulator-test
-        run: >-
-          psql -h localhost -U datapulse_admin -d datapulse
-          -v ON_ERROR_STOP=1 -f infra/docker/postgres/init.sql
-
-      - name: Tests with coverage (fails below 80%)
-        run: make cov
-
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
-        with:
-          name: coverage-ubuntu
-          path: coverage.xml
-          if-no-files-found: ignore
-          retention-days: 14
-
-  test-macos:
-    name: Tests (macos-latest)
-    # GitHub's macOS runners have no Docker, so database integration tests skip here
-    # and run in the Linux job.
-    runs-on: macos-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
-        with:
-          version-file: pyproject.toml
-          enable-cache: true
-
-      - name: Install dependencies
-        run: make install
-
-      - name: Tests with coverage (fails below 80%)
-        run: make cov
+    uses: ./.github/workflows/test-postgres.yml

@@ -1,0 +1,42 @@
+name: Full test suite
+
+on:
+  schedule:
+    - cron: "17 2 * * *"
+      timezone: America/Mexico_City
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  UV_FROZEN: "1"
+  PYTHONUNBUFFERED: "1"
+
+jobs:
+  test-linux:
+    name: Full tests (ubuntu-latest, Postgres service)
+    uses: ./.github/workflows/test-postgres.yml
+    with:
+      coverage: true
+
+  test-macos:
+    name: Full tests (macos-latest)
+    # Tests that require Postgres skip on this runner and run in the Linux job.
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version-file: pyproject.toml
+          enable-cache: true
+
+      - name: Install dependencies
+        run: make install
+
+      - name: Tests with coverage (fails below 80%)
+        run: make cov

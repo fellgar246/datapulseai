@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help install hooks lint fmt typecheck test test-llm cov migrate migration api dagster demo eval pre-commit check clean
+.PHONY: help install hooks lint fmt typecheck test test-critical test-llm cov migrate migration api dagster demo eval pre-commit check clean
 
 UV := uv run --frozen
 
@@ -26,6 +26,15 @@ typecheck: ## Type-check with pyright
 
 test: ## Run tests, excluding the ones that call a real LLM
 	$(UV) pytest -m "not llm"
+
+test-critical: ## Run the critical tests used by push and pull request CI
+	$(UV) pytest -m "not llm" \
+		packages/agents/tests/unit/test_sql_guardrails.py \
+		packages/core/tests/integration/test_metadata_store.py \
+		packages/core/tests/integration/test_incident_service.py \
+		apps/api/tests/integration/test_read_endpoints.py \
+		apps/worker/tests/integration/test_agent_tools.py \
+		pipelines/dagster_shopflow/tests/test_dbt_integration.py
 
 test-llm: ## Run only the tests that call a real LLM (needs an API key)
 	$(UV) pytest -m llm || [ $$? -eq 5 ]  # exit code 5 means no tests were collected
