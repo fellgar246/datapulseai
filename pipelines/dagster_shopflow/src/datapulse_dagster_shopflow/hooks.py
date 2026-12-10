@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 
 from datapulse_anomaly.config import AnomalyConfig
 from datapulse_anomaly.engine import observe_anomalies
+from datapulse_core.db.dbt import DBT_MODEL_REVISION, DbtModelRevision
 from datapulse_core.db.session import create_session_factory, lock_dataset, session_scope
 from datapulse_core.db.tables import Anomaly, CheckResult, Dataset, PipelineRun, QualityRule
 from datapulse_core.errors import ConfigurationError, DependencyUnavailableError, NotFoundError
@@ -68,6 +69,7 @@ class Materialization:
     status: CompletionStatus
     row_count: int | None = None
     profile_as_of: datetime | None = None
+    dbt_revision: DbtModelRevision | None = None
 
 
 class PipelineMetadata:
@@ -180,6 +182,11 @@ class PipelineMetadata:
                     set_=updates,
                 ).returning(PipelineRun)
             ).one()
+            if outcome.dbt_revision is not None:
+                run.details = {
+                    **run.details,
+                    DBT_MODEL_REVISION: outcome.dbt_revision.model_dump(mode="json"),
+                }
             stage_event(
                 session,
                 pipeline_run_completed_event(

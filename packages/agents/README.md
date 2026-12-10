@@ -57,5 +57,8 @@ Open `datapulse_worker.tools.agent_tools(settings)` as a context manager. It use
 | `get_profile_history` | Ordered `(tick, value)` pairs in the last 168 ticks at most, anchored to the latest successful tick for the dataset |
 | `get_check_results` | Quality check summaries from `since_tick` onward, including IDs, rule, status, severity and observed value |
 | `get_anomalies` | Linked anomaly summaries with dataset, column, detector, severity and episode measurements |
+| `get_recent_changes` | Deployed dbt commits with model-file patches, observed schema diffs, and model deployments for a dataset |
+
+`get_recent_changes` takes a dataset name such as `marts.daily_revenue` and an inclusive ISO 8601 `since` timestamp with a timezone. Results are newest first by pipeline completion time. Schema diffs include the run and its comparison baseline. A dbt deployment is the first recorded materialization of a model version or a change from the previously recorded version. Dagster records the model source digest and the corresponding Git patch when available. This preserves patches from isolated dbt builds after their checkouts advance. A deployment without Git evidence has a null `commit_sha`. Each commit appears once per response.
 
 Sensitive columns are identified by catalog tags and propagated along known column lineage. ShopFlow publishes the simulator's customer tags into lineage metadata. The worker also applies those customer tags to existing ShopFlow databases during rollout. SQL binds a typed `NULL` in place of each sensitive input, so aliases and expressions receive the masked value too. Profile history for a sensitive column preserves its ticks and returns `null` values.

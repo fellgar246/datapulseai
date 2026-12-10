@@ -10,6 +10,11 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from datapulse_agents.guardrails.sql import AgentSqlReader
+from datapulse_agents.tools.changes import (
+    GetRecentChangesInput,
+    GetRecentChangesOutput,
+    get_recent_changes,
+)
 from datapulse_agents.tools.models import (
     AnomalyOutput,
     CheckResultOutput,
@@ -125,6 +130,13 @@ class AgentTools:
                 GetAnomaliesInput,
                 self.get_anomalies,
             ),
+            _tool(
+                "get_recent_changes",
+                "Read deployed dbt commits and patches and observed schema changes since "
+                "an inclusive timestamp with a time zone.",
+                GetRecentChangesInput,
+                self.get_recent_changes,
+            ),
         )
         self._tools = {tool.spec.name: tool for tool in definitions}
 
@@ -204,6 +216,11 @@ class AgentTools:
             return GetCheckResultsOutput(
                 tuple(CheckResultOutput.model_validate(row) for row in rows)
             )
+
+    def get_recent_changes(self, request: GetRecentChangesInput) -> GetRecentChangesOutput:
+        with self._sessions() as session:
+            dataset_id = _dataset_id(session, request.dataset)
+            return get_recent_changes(session, dataset_id, request)
 
     def get_anomalies(self, request: GetAnomaliesInput) -> GetAnomaliesOutput:
         with self._sessions() as session:

@@ -8,6 +8,7 @@ from uuid import UUID
 import pytest
 from sqlalchemy.orm import Session
 
+from datapulse_agents.tools.changes import GetRecentChangesInput
 from datapulse_agents.tools.models import (
     GetAnomaliesInput,
     GetCheckResultsInput,
@@ -247,10 +248,23 @@ def test_agent_tools_read_and_mask_real_data(migrated: Database, tmp_path: Path)
             tools.get_check_results(
                 GetCheckResultsInput(dataset="raw.missing_tools_dataset", since_tick=0)
             )
+        with pytest.raises(InvalidInputError, match="invalid agent tool arguments"):
+            tools.invoke(
+                ToolCall(
+                    id="toolu_naive_since",
+                    name="get_recent_changes",
+                    arguments={"dataset": RAW, "since": "2026-01-05T00:00:00"},
+                )
+            )
+        changes = tools.get_recent_changes(
+            GetRecentChangesInput(dataset=RAW, since=datetime(2026, 1, 5, tzinfo=UTC))
+        )
+        assert changes.commits == changes.deploys == changes.schema_diffs == ()
         assert {spec.name for spec in tools.specs} == {
             "get_lineage",
             "get_profile_history",
             "get_check_results",
             "get_anomalies",
+            "get_recent_changes",
             "run_sql_readonly",
         }

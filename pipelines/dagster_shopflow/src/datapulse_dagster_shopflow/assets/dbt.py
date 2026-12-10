@@ -20,9 +20,10 @@ from dagster_dbt import DbtCliResource, DbtProject, dbt_assets
 from datapulse_core.errors import ConfigurationError
 from datapulse_core.interfaces import TableRef
 from datapulse_core.settings import load_shopflow_settings
+from datapulse_dagster_shopflow.dbt_revision import model_revision
 from datapulse_dagster_shopflow.hooks import PROFILE_AS_OF_TAG, Materialization, PipelineMetadata
 from datapulse_lineage.ingest.column_lineage import CompiledModel
-from datapulse_simulator.faults.models import fault_project
+from datapulse_simulator.faults.models import ModelFaultRevision, fault_revision
 from datapulse_simulator.runner import SimulatorSettings
 
 project_dir = Path(__file__).resolve().parents[4] / "dbt_shopflow"
@@ -56,11 +57,11 @@ def shopflow_dbt(
         raise ConfigurationError("ShopFlow dbt transformations require a DuckDB warehouse")
     tick_tag = context.run.tags.get("tick")
     tick = int(tick_tag) if tick_tag is not None else None
-    revision = fault_project(SimulatorSettings().state_path, tick)
-    if revision is not None:
+    snapshot = fault_revision(SimulatorSettings().state_path, tick)
+    if snapshot is not None:
         dbt = DbtCliResource(
-            project_dir=revision,
-            profiles_dir=revision,
+            project_dir=snapshot.project_dir,
+            profiles_dir=snapshot.project_dir,
             dbt_executable=dbt.dbt_executable,
             global_config_flags=dbt.global_config_flags,
         )
@@ -75,6 +76,11 @@ def shopflow_dbt(
             context,
             pipeline_metadata,
             invocation.get_artifact("run_results.json")["results"],
+            invocation.get_artifact("manifest.json")["nodes"]
+            if (invocation.target_path / "manifest.json").is_file()
+            else {},
+            Path(dbt.project_dir).resolve(),
+            snapshot,
             tick,
         )
     yield from events
@@ -86,6 +92,9 @@ def _track_models(
     context: AssetExecutionContext,
     pipeline_metadata: PipelineMetadata,
     results: list[dict[str, Any]],
+    nodes: dict[str, dict[str, Any]],
+    project_path: Path,
+    snapshot: ModelFaultRevision | None,
     tick: int | None,
 ) -> None:
     models = {
@@ -105,6 +114,7 @@ def _track_models(
             datetime.fromisoformat(timing["completed_at"]) if timing else datetime.now(UTC)
         )
         started_at = finished_at - timedelta(seconds=result["execution_time"])
+        source_file: object = nodes.get(result["unique_id"], {}).get("original_file_path")
         pipeline_metadata.complete(
             Materialization(
                 table.qualified,
@@ -114,6 +124,11 @@ def _track_models(
                 finished_at,
                 "succeeded" if status == "success" else "failed",
                 profile_as_of=profile_as_of,
+                dbt_revision=(
+                    model_revision(project_path, source_file, snapshot)
+                    if status == "success" and isinstance(source_file, str)
+                    else None
+                ),
             )
         )
         if status == "success":

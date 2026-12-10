@@ -6,6 +6,7 @@ import re
 import shutil
 import subprocess
 from collections.abc import Iterable
+from dataclasses import dataclass
 from pathlib import Path
 from tempfile import NamedTemporaryFile, TemporaryDirectory
 from uuid import uuid4
@@ -28,6 +29,19 @@ def _root(state_path: Path) -> Path:
 
 def fault_project(state_path: Path, tick: int | None) -> Path | None:
     """Return the immutable dbt project used at the tick, or the currently active one."""
+    revision = fault_revision(state_path, tick)
+    return revision.project_dir if revision is not None else None
+
+
+@dataclass(frozen=True, slots=True)
+class ModelFaultRevision:
+    project_dir: Path
+    repository: Path
+    commit: str
+
+
+def fault_revision(state_path: Path, tick: int | None) -> ModelFaultRevision | None:
+    """Resolve a deployed snapshot and its immutable Git ref from the same marker."""
     root = _root(state_path)
     marker = root / "active.json" if tick is None else root / "ticks" / f"{tick}.json"
     state = _read(marker)
@@ -36,7 +50,7 @@ def fault_project(state_path: Path, tick: int | None) -> Path | None:
     revision = root / "revisions" / state["commit"]
     if not (revision / "dbt_project.yml").is_file():
         raise ConfigurationError(f"dbt snapshot for {state['commit']} is missing")
-    return revision.resolve()
+    return ModelFaultRevision(revision.resolve(), _repository(root, state), state["commit"])
 
 
 class ModelFaultWorkspace:
@@ -113,9 +127,7 @@ class ModelFaultWorkspace:
         }
 
     def _revert(self, state: dict[str, str]) -> None:
-        repo = Path(state["repository"]).resolve()
-        if not repo.is_relative_to((self.root / "repos").resolve()):
-            raise ConfigurationError("the dbt fault repository is outside the simulator workspace")
+        repo = _repository(self.root, state)
         commit = state["commit"]
         if _git(repo, "rev-parse", "HEAD") == commit:
             _git(repo, "revert", "--no-edit", commit)
@@ -123,6 +135,13 @@ class ModelFaultWorkspace:
             # Retry safely when the Git revert finished before the marker was cleared.
             _git(repo, "diff", "--exit-code", f"{commit}^", "HEAD")
         self._active.unlink()
+
+
+def _repository(root: Path, state: dict[str, str]) -> Path:
+    repo = Path(state["repository"]).resolve()
+    if not repo.is_relative_to((root / "repos").resolve()):
+        raise ConfigurationError("the dbt fault repository is outside the simulator workspace")
+    return repo
 
 
 def _read(marker: Path) -> dict[str, str] | None:

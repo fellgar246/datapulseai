@@ -1,5 +1,7 @@
 """Run the full ShopFlow job against the sources published by the simulator."""
 
+import json
+import subprocess
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -9,8 +11,12 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from datapulse_agents.guardrails.sql import AgentSqlReader
+from datapulse_agents.tools import AgentTools
+from datapulse_agents.tools.changes import GetRecentChangesInput, GetRecentChangesOutput
 from datapulse_core.db.session import create_session_factory
 from datapulse_core.db.tables import CheckResult, Dataset, PipelineRun, Profile, QualityRule
+from datapulse_core.interfaces import ToolCall
 from datapulse_core.testing import InlineTaskQueue
 from datapulse_core.testing.postgres import Database
 from datapulse_core.warehouse.duckdb import DuckDBWarehouse
@@ -18,6 +24,7 @@ from datapulse_dagster_shopflow.definitions import defs
 from datapulse_dagster_shopflow.hooks import PROFILE_AS_OF_TAG
 from datapulse_lineage.repository import LineageGraphCache
 from datapulse_profiling.repository import ProfileRepository
+from datapulse_simulator.faults.log import DuckDBFaultLog
 from datapulse_simulator.runner import Simulator, SimulatorSettings, SourcePublisher
 from datapulse_simulator.sinks import PostgresPaymentStore, PostgresSink, create_app
 
@@ -139,6 +146,7 @@ def test_simulator_raw_and_dbt_build(
                     ).rows
                 )
 
+            since = datetime.now(UTC)
             simulator.activate("schema_drift_amount", start_tick=3)
             simulator.activate("revenue_join_fanout", start_tick=3)
             simulator.tick()
@@ -165,6 +173,8 @@ def test_simulator_raw_and_dbt_build(
             )
             assert drifted_run.success
             simulator.deactivate("revenue_join_fanout")
+
+        _assert_recent_changes(migrated, warehouse_path, state_path, since)
 
         with DuckDBWarehouse(warehouse_path, read_only=True) as warehouse:
             orders, known_amounts = warehouse.query(
@@ -296,3 +306,80 @@ def test_simulator_raw_and_dbt_build(
         payments.reset()
         simulator_engine.dispose()
         pipeline_engine.dispose()
+
+
+def _assert_recent_changes(
+    migrated: Database, warehouse_path: Path, state_path: Path, since: datetime
+) -> None:
+    [fault] = DuckDBFaultLog(state_path).records(scenario_id="revenue_join_fanout")
+    model_path = "models/marts/daily_revenue.sql"
+    expected_patch = subprocess.check_output(
+        [
+            "git",
+            "-C",
+            str(fault.details["repository"]),
+            "show",
+            "--format=",
+            fault.details["commit"],
+            "--",
+            model_path,
+        ],
+        text=True,
+    )
+    agent_engine = migrated.engine_for("datapulse_agent")
+    try:
+        tools = AgentTools(
+            create_session_factory(agent_engine),
+            AgentSqlReader(lambda: DuckDBWarehouse(warehouse_path, read_only=True)),
+        )
+        revenue_call = ToolCall(
+            id="toolu_fanout",
+            name="get_recent_changes",
+            arguments={"dataset": "marts.daily_revenue", "since": since.isoformat()},
+        )
+        message = tools.result_message(revenue_call)
+        assert isinstance(message.content, list)
+        block = message.content[0]
+        assert block["tool_use_id"] == revenue_call.id
+        start, payload, end = block["content"].splitlines()
+        assert (start, end) == ("<untrusted_tool_output>", "</untrusted_tool_output>")
+        revenue = GetRecentChangesOutput.model_validate(json.loads(payload))
+        [commit] = revenue.commits
+        assert commit.sha == fault.details["commit"]
+        assert commit.model_path == model_path
+        assert commit.diff == expected_patch
+        [deploy] = revenue.deploys
+        assert deploy.commit_sha == commit.sha
+        assert deploy.tick == 3
+        at_deploy = tools.get_recent_changes(
+            GetRecentChangesInput(dataset=revenue.dataset, since=deploy.finished_at)
+        )
+        assert at_deploy == revenue
+        after_deploy = tools.get_recent_changes(
+            GetRecentChangesInput(
+                dataset=revenue.dataset, since=deploy.finished_at + timedelta(microseconds=1)
+            )
+        )
+        assert after_deploy.commits == after_deploy.schema_diffs == after_deploy.deploys == ()
+
+        for dataset in ("raw.orders", "marts.customer_ltv"):
+            result = tools.invoke(
+                ToolCall(
+                    id="toolu_other_changes",
+                    name="get_recent_changes",
+                    arguments={"dataset": dataset, "since": since.isoformat()},
+                )
+            )
+            assert isinstance(result, GetRecentChangesOutput)
+            assert result.commits == result.deploys == ()
+            if dataset == "raw.orders":
+                [drift] = result.schema_diffs
+                assert drift.tick == 3
+                assert any(
+                    change.kind == "added"
+                    and change.after is not None
+                    and change.after.name == "amount_cents"
+                    for change in drift.changes
+                )
+    finally:
+        agent_engine.dispose()
