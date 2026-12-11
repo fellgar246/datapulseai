@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 
 from datapulse_api.health import HealthCheck
 from datapulse_api.main import create_app
+from datapulse_api.routers.sql_assistant import SqlAssistantRunner
 from datapulse_core.settings import Settings
 
 # Nothing listens on port 1, so connections fail immediately.
@@ -53,9 +54,11 @@ def client_for(settings: Settings) -> Iterator[Callable[..., TestClient]]:
     clients: list[TestClient] = []
 
     def build(
-        health_checks: list[HealthCheck] | None = None, app: FastAPI | None = None
+        health_checks: list[HealthCheck] | None = None,
+        app: FastAPI | None = None,
+        sql_agent: SqlAssistantRunner | None = None,
     ) -> TestClient:
-        application = app or create_app(settings, health_checks=health_checks)
+        application = app or create_app(settings, health_checks=health_checks, sql_agent=sql_agent)
         client = TestClient(application, raise_server_exceptions=False)
         client.__enter__()
         clients.append(client)
