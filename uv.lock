@@ -477,6 +477,7 @@ name = "datapulse-api"
 version = "0.1.0"
 source = { editable = "apps/api" }
 dependencies = [
+    { name = "datapulse-agents" },
     { name = "datapulse-core" },
     { name = "datapulse-lineage" },
     { name = "datapulse-simulator" },
@@ -487,6 +488,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
+    { name = "datapulse-agents", editable = "packages/agents" },
     { name = "datapulse-core", editable = "packages/core" },
     { name = "datapulse-lineage", editable = "packages/lineage" },
     { name = "datapulse-simulator", editable = "packages/simulator" },

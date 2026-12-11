@@ -12,6 +12,11 @@ from contextlib import asynccontextmanager
 from fastapi import APIRouter, FastAPI, Request, Response
 from redis.asyncio import Redis
 
+from datapulse_agents.guardrails.sql import AgentSqlReader
+from datapulse_agents.llm import build_llm_provider
+from datapulse_agents.runtime.budget import BudgetLimits
+from datapulse_agents.sql import SqlAgent
+from datapulse_agents.tools import AgentTools
 from datapulse_api.errors import install_error_handlers, internal_error_response
 from datapulse_api.health import HealthCheck, PostgresCheck, RedisCheck
 from datapulse_api.routers import (
@@ -25,6 +30,7 @@ from datapulse_api.routers import (
     lineage_events,
     metrics,
     simulator,
+    sql_assistant,
     stream,
 )
 from datapulse_core.db.session import create_db_engine, create_session_factory
@@ -33,7 +39,9 @@ from datapulse_core.interfaces import TaskQueue
 from datapulse_core.logging import bind_context, configure_logging, get_logger
 from datapulse_core.queue.arq import ArqTaskQueue
 from datapulse_core.settings import Settings, get_settings
+from datapulse_core.warehouse.duckdb import DuckDBWarehouse
 from datapulse_lineage.repository import LineageGraphCache
+from datapulse_simulator.entities import Customer, pii_columns
 from datapulse_simulator.runner import Simulator, SimulatorSettings
 
 __all__ = ["API_PREFIX", "create_app"]
@@ -52,6 +60,7 @@ def create_app(
     health_checks: Sequence[HealthCheck] | None = None,
     simulator_instance: Simulator | None = None,
     task_queue: TaskQueue | None = None,
+    sql_agent: sql_assistant.SqlAssistantRunner | None = None,
 ) -> FastAPI:
     """Build the API application.
 
@@ -76,6 +85,9 @@ def create_app(
         engine = create_db_engine(
             settings.db_url, connect_args={"connect_timeout": _CONNECT_TIMEOUT_S}
         )
+        agent_engine = create_db_engine(
+            settings.db_agent_url, connect_args={"connect_timeout": _CONNECT_TIMEOUT_S}
+        )
         redis: Redis = Redis.from_url(  # pyright: ignore[reportUnknownMemberType]
             str(settings.redis_url),
             socket_connect_timeout=_CONNECT_TIMEOUT_S,
@@ -89,6 +101,26 @@ def create_app(
         app.state.redis = redis
         app.state.task_queue = task_queue or ArqTaskQueue(str(settings.redis_url))
         app.state.simulator = simulator_instance or Simulator(SimulatorSettings())
+        if sql_agent is not None:
+            app.state.sql_agent = sql_agent
+        else:
+            customer_pii = frozenset(pii_columns(Customer))
+            sql_reader = AgentSqlReader(lambda: DuckDBWarehouse.for_agent(settings.warehouse_path))
+            tools = AgentTools(
+                create_session_factory(agent_engine),
+                sql_reader,
+                pii_defaults={
+                    "raw.customers": customer_pii,
+                    "staging.stg_customers": customer_pii,
+                },
+            )
+            app.state.sql_agent = SqlAgent(
+                session_factory,
+                build_llm_provider(settings),
+                tools,
+                settings.llm_model_reasoning,
+                BudgetLimits.from_settings(settings),
+            )
         app.state.health_checks = (
             list(health_checks)
             if health_checks is not None
@@ -99,6 +131,7 @@ def create_app(
             yield
         finally:
             await redis.aclose()
+            agent_engine.dispose()
             engine.dispose()
             log.info("api_stopped")
 
@@ -134,6 +167,7 @@ def create_app(
     v1.include_router(lineage.router)
     v1.include_router(lineage_events.router)
     v1.include_router(simulator.router)
+    v1.include_router(sql_assistant.router)
     app.include_router(health.router)
     app.include_router(metrics.router)
     app.include_router(v1)

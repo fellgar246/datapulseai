@@ -32,6 +32,7 @@ test-critical: ## Run the critical tests used by push and pull request CI
 		packages/agents/tests/unit/test_agent_budget.py \
 		packages/agents/tests/unit/test_rca_graph.py \
 		packages/agents/tests/unit/test_rca_verify.py \
+		packages/agents/tests/unit/test_sql_agent.py \
 		packages/agents/tests/unit/test_sql_guardrails.py \
 		packages/agents/tests/unit/test_triage.py \
 		packages/core/tests/unit/test_arq_queue.py \
@@ -39,9 +40,11 @@ test-critical: ## Run the critical tests used by push and pull request CI
 		packages/core/tests/integration/test_domain_event_outbox.py \
 		packages/core/tests/integration/test_metadata_store.py \
 		packages/core/tests/integration/test_incident_service.py \
+		apps/api/tests/unit/test_sql_assistant.py \
 		apps/api/tests/unit/test_stream_openapi.py \
 		apps/api/tests/integration/test_investigations.py \
 		apps/api/tests/integration/test_read_endpoints.py \
+		apps/api/tests/integration/test_sql_assistant.py \
 		apps/api/tests/integration/test_stream.py \
 		apps/worker/tests/unit/test_worker_tasks.py \
 		apps/worker/tests/integration/test_agent_recorder.py \
@@ -49,7 +52,9 @@ test-critical: ## Run the critical tests used by push and pull request CI
 		apps/worker/tests/integration/test_investigation_queue.py \
 		apps/worker/tests/integration/test_rca_and_worker.py \
 		apps/worker/tests/integration/test_triage.py \
-		pipelines/dagster_shopflow/tests/test_dbt_integration.py
+		pipelines/dagster_shopflow/tests/test_dbt_integration.py \
+		tests/unit/test_rca_eval.py \
+		tests/unit/test_sql_eval.py
 
 test-llm: ## Run only the tests that call a real LLM (needs an API key)
 	$(UV) pytest -m llm || [ $$? -eq 5 ]  # exit code 5 means no tests were collected

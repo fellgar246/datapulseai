@@ -44,6 +44,14 @@ The `dataset` label is the lineage node ID. Persisted counter series appear when
 
 The catalog never includes a scenario's ground truth or pass criteria. The endpoints drive the same simulation as `datapulse sim` (see the [simulator README](../../packages/simulator/README.md#running-the-simulator)). Roles are declared on each route with `require_role()`, but authentication is not enabled yet, so every request is allowed for now.
 
+## SQL assistant
+
+| Endpoint | Role | Meaning |
+|---|---|---|
+| `POST /api/v1/sql-assistant/ask` | engineer | Convert `{"question": "..."}` into a read-only DuckDB query, execute it with PII masking, and return `sql`, `result`, `explanation`, `selected_tables`, and `attempts`. |
+
+Only relevant catalog tables (selected by name and description) are included in the prompt. If SQL guardrails reject a generated query, the assistant retries once with the rejection feedback; if the second attempt is also rejected, it returns `status: "rejected"` with `rejection_reason`.
+
 ## Observability reads
 
 These endpoints declare the `viewer` role.

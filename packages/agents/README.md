@@ -91,3 +91,7 @@ An `investigate` decision moves the incident to `investigating`. A `dismiss` dec
 Run `datapulse incident investigate INCIDENT_ID --json` to triage and investigate an incident in the CLI. Add `--enqueue` to submit it to the background worker running with `uv run --frozen python -m datapulse_worker.main`.
 
 The RCA graph starts from the candidate root. It replays SQL evidence against the guarded warehouse and matches other evidence to distinct tool outputs recorded during the investigation. Invalid model decisions and hypotheses with insufficient verified evidence escalate the incident. A successful hypothesis is recorded for the remediation workflow.
+
+## SQL assistant
+
+`datapulse_agents.sql.SqlAgent` converts a natural-language question into a single read-only DuckDB `SELECT` query using `DATAPULSE_LLM_MODEL_REASONING`. It selects only the relevant `raw`, `staging`, and `marts` catalog tables by matching table names, descriptions, tags, and columns, then validates and executes the generated query through `AgentTools.run_sql_readonly` (guardrails and PII masking). If guardrails or warehouse execution reject the query, the agent feeds the rejection reason back to the model and retries once before returning `status="rejected"` with `rejection_reason`. All runs and steps are recorded via `AgentRecorder`.
