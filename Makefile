@@ -50,6 +50,7 @@ test-critical: ## Run the critical tests used by push and pull request CI
 		apps/worker/tests/integration/test_rca_and_worker.py \
 		apps/worker/tests/integration/test_triage.py \
 		pipelines/dagster_shopflow/tests/test_dbt_integration.py \
+		tests/unit/test_rca_eval.py \
 		tests/unit/test_sql_eval.py
 
 test-llm: ## Run only the tests that call a real LLM (needs an API key)
