@@ -12,7 +12,8 @@ from datapulse_core.db.session import create_db_engine
 from datapulse_core.errors import ConfigurationError
 from datapulse_core.events import EventBus
 from datapulse_core.interfaces import TaskQueue, TransactionalWarehouse
-from datapulse_core.notifiers import LogNotifier, WebhookNotifier
+from datapulse_core.notifiers import InvestigationQueueNotifier, LogNotifier, WebhookNotifier
+from datapulse_core.queue.arq import ArqTaskQueue
 from datapulse_core.queue.redis import RedisTaskQueue
 from datapulse_core.settings import load_event_settings, load_shopflow_settings
 from datapulse_core.warehouse.duckdb import DuckDBWarehouse
@@ -49,12 +50,17 @@ def task_queue() -> TaskQueue:
 @resource
 def event_bus() -> Iterator[EventBus]:
     webhook = load_event_settings().event_webhook_url
+    queue_notifier = InvestigationQueueNotifier(
+        ArqTaskQueue(str(load_shopflow_settings().redis_url))
+    )
     logger = LogNotifier()
     if webhook is None:
-        yield EventBus([logger])
+        yield EventBus([logger], required=[queue_notifier])
         return
     with httpx.Client() as client:
-        yield EventBus([logger, WebhookNotifier(webhook.get_secret_value(), client)])
+        yield EventBus(
+            [logger, WebhookNotifier(webhook.get_secret_value(), client)], required=[queue_notifier]
+        )
 
 
 @resource

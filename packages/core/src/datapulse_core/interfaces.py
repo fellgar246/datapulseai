@@ -291,7 +291,7 @@ class Notifier(Protocol):
     """Delivers domain events to people or systems (logs, webhooks, the console)."""
 
     def notify(self, event: DomainEvent) -> None:
-        """Deliver `event`; implementations must not raise for delivery failures."""
+        """Deliver `event`. Required destinations raise on delivery failure."""
         ...
 
 

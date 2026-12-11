@@ -11,6 +11,7 @@ Expected errors are printed as `error: <message>` with exit status 1.
 """
 
 from collections.abc import Callable, Sequence
+from importlib.metadata import entry_points
 from typing import Annotated
 
 import typer
@@ -25,6 +26,9 @@ app = typer.Typer(
 )
 sim = typer.Typer(help="Run and control the ShopFlow simulator.", no_args_is_help=True)
 app.add_typer(sim, name="sim")
+
+for _ep in entry_points(group="datapulse.cli"):
+    app.add_typer(_ep.load(), name=_ep.name)
 
 
 def _simulator(ctx: typer.Context) -> Simulator:

@@ -20,6 +20,7 @@ from datapulse_api.routers import (
     datasets,
     health,
     incidents,
+    investigations,
     lineage,
     lineage_events,
     metrics,
@@ -27,7 +28,9 @@ from datapulse_api.routers import (
 )
 from datapulse_core.db.session import create_db_engine, create_session_factory
 from datapulse_core.ids import new_id
+from datapulse_core.interfaces import TaskQueue
 from datapulse_core.logging import bind_context, configure_logging, get_logger
+from datapulse_core.queue.arq import ArqTaskQueue
 from datapulse_core.settings import Settings, get_settings
 from datapulse_lineage.repository import LineageGraphCache
 from datapulse_simulator.runner import Simulator, SimulatorSettings
@@ -47,6 +50,7 @@ def create_app(
     *,
     health_checks: Sequence[HealthCheck] | None = None,
     simulator_instance: Simulator | None = None,
+    task_queue: TaskQueue | None = None,
 ) -> FastAPI:
     """Build the API application.
 
@@ -82,6 +86,7 @@ def create_app(
         app.state.session_factory = session_factory
         app.state.lineage_cache = LineageGraphCache(session_factory)
         app.state.redis = redis
+        app.state.task_queue = task_queue or ArqTaskQueue(str(settings.redis_url))
         app.state.simulator = simulator_instance or Simulator(SimulatorSettings())
         app.state.health_checks = (
             list(health_checks)
@@ -123,6 +128,7 @@ def create_app(
     v1.include_router(checks.router)
     v1.include_router(anomalies.router)
     v1.include_router(incidents.router)
+    v1.include_router(investigations.router)
     v1.include_router(lineage.router)
     v1.include_router(lineage_events.router)
     v1.include_router(simulator.router)

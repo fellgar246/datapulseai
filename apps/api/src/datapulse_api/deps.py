@@ -12,15 +12,18 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from datapulse_api.health import HealthCheck
 from datapulse_core.db.session import session_scope
+from datapulse_core.interfaces import TaskQueue
 from datapulse_core.settings import Settings
 
 __all__ = [
     "DbSession",
     "HealthChecks",
     "SettingsDep",
+    "TaskQueueDep",
     "get_health_checks",
     "get_session",
     "get_settings",
+    "get_task_queue",
 ]
 
 
@@ -41,6 +44,12 @@ def get_session(request: Request) -> Generator[Session]:
         yield session
 
 
+def get_task_queue(request: Request) -> TaskQueue:
+    """The background task queue used for long-running work."""
+    return cast(TaskQueue, request.app.state.task_queue)
+
+
 SettingsDep = Annotated[Settings, Depends(get_settings)]
 HealthChecks = Annotated[list[HealthCheck], Depends(get_health_checks)]
 DbSession = Annotated[Session, Depends(get_session)]
+TaskQueueDep = Annotated[TaskQueue, Depends(get_task_queue)]

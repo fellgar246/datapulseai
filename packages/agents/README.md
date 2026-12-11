@@ -85,3 +85,9 @@ The recorder serializes operations within each run. A result that uses the last 
 Call `datapulse_worker.triage.triage_incident(settings, incident_id)` to classify an incident using `DATAPULSE_LLM_MODEL_FAST`. The agent requests one structured decision and records the completion and justification. A successful retry returns the decision already recorded for the incident.
 
 An `investigate` decision moves the incident to `investigating`. A `dismiss` decision resolves it. A `merge` moves linked anomalies and checks to another incident that is still open, resolves the duplicate, and adds a timeline entry to each incident. The model receives signal summaries and open incident IDs. The worker validates and applies the decision in a database transaction.
+
+## Root cause investigations
+
+Run `datapulse incident investigate INCIDENT_ID --json` to triage and investigate an incident in the CLI. Add `--enqueue` to submit it to the background worker running with `uv run --frozen python -m datapulse_worker.main`.
+
+The RCA graph starts from the candidate root. It replays SQL evidence against the guarded warehouse and matches other evidence to distinct tool outputs recorded during the investigation. Invalid model decisions and hypotheses with insufficient verified evidence escalate the incident. A successful hypothesis is recorded for the remediation workflow.

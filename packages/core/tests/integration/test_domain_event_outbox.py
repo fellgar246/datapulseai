@@ -1,3 +1,4 @@
+from collections.abc import Mapping
 from concurrent.futures import ThreadPoolExecutor
 from threading import Event
 
@@ -6,18 +7,56 @@ from sqlalchemy.orm import Session
 
 from datapulse_core.db.session import create_session_factory
 from datapulse_core.db.tables import DomainEventRecord
+from datapulse_core.errors import DependencyUnavailableError
 from datapulse_core.events import (
     EventBus,
     dispatch_pending_events,
+    incident_opened_event,
     plan_executed_event,
     stage_event,
 )
 from datapulse_core.ids import new_id
 from datapulse_core.models import DomainEvent
+from datapulse_core.notifiers.queue import InvestigationQueueNotifier
 from datapulse_core.testing import InMemoryNotifier
 from datapulse_core.testing.postgres import Database
 
 pytestmark = pytest.mark.integration
+
+
+def test_open_incident_is_retried_when_queue_is_unavailable(migrated: Database) -> None:
+    engine = migrated.engine_for("datapulse_pipeline")
+    sessions = create_session_factory(engine)
+    event = incident_opened_event(
+        incident_id=new_id(), severity="high", candidate_root="raw.orders"
+    )
+    capture = InMemoryNotifier()
+
+    class Queue:
+        available = False
+
+        async def enqueue(self, task_name: str, payload: Mapping[str, object]) -> str:
+            if not self.available:
+                raise DependencyUnavailableError("fixture queue unavailable")
+            return "trial-job"
+
+    queue = Queue()
+    bus = EventBus([capture], required=[InvestigationQueueNotifier(queue)])
+    try:
+        with Session(engine) as session, session.begin():
+            stage_event(session, event)
+        dispatch_pending_events(sessions, bus)
+        assert event not in capture.events
+        with Session(engine) as session:
+            assert session.get_one(DomainEventRecord, event.event_id).dispatched_at is None
+        queue.available = True
+        dispatch_pending_events(sessions, bus)
+        dispatch_pending_events(sessions, bus)
+        assert capture.events.count(event) == 1
+        with Session(engine) as session:
+            assert session.get_one(DomainEventRecord, event.event_id).dispatched_at is not None
+    finally:
+        engine.dispose()
 
 
 def test_outbox_preserves_the_envelope_and_only_delivers_committed_events(

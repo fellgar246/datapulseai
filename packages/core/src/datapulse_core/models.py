@@ -5,22 +5,26 @@ the database schema, the API and the agents.
 """
 
 from datetime import UTC, datetime
-from typing import Any, Literal, get_args
+from typing import Annotated, Any, Literal, Self, get_args
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from datapulse_core.ids import new_id
 
 __all__ = [
     "LINEAGE_NODE_ID_PATTERN",
     "AnomalyKind",
+    "Citation",
     "DomainEvent",
     "EventName",
+    "EvidenceItem",
+    "EvidenceKind",
     "IncidentStatus",
     "LineageOrigin",
     "RemediationAction",
     "RootCauseCategory",
+    "RootCauseHypothesis",
     "RuleType",
     "Severity",
     "literal_values",
@@ -99,6 +103,54 @@ EventName = Literal[
     "plan.rejected",
     "plan.executed",
 ]
+
+
+EvidenceKind = Literal["query", "lineage", "profile", "check", "change", "knowledge"]
+
+
+class Citation(BaseModel):
+    """Reference to a chunk in the knowledge base supporting an evidence item."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    document_id: UUID
+    chunk_id: UUID
+    title: Annotated[str, Field(min_length=1)]
+
+
+class EvidenceItem(BaseModel):
+    """One piece of evidence backing a root cause hypothesis."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    kind: EvidenceKind
+    summary: Annotated[str, Field(min_length=1)]
+    query: str | None = None
+    result_digest: str | None = None
+    tool_call_id: str | None = None
+    citation: Citation | None = None
+    valid: bool | None = None
+
+    @model_validator(mode="after")
+    def _validate_kind_fields(self) -> Self:
+        if self.kind == "query" and (self.query is None or not self.query.strip()):
+            raise ValueError("query evidence requires a non-empty SQL query")
+        if self.kind == "knowledge" and self.citation is None:
+            raise ValueError("knowledge evidence requires a citation")
+        return self
+
+
+class RootCauseHypothesis(BaseModel):
+    """Structured root cause conclusion produced by the RCA agent."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    root_node: Annotated[str, Field(pattern=LINEAGE_NODE_ID_PATTERN)]
+    category: RootCauseCategory
+    explanation: Annotated[str, Field(min_length=1)]
+    evidence: Annotated[list[EvidenceItem], Field(min_length=2)]
+    confidence: Annotated[float, Field(ge=0.0, le=1.0, allow_inf_nan=False)]
+    alternatives: list[str] = Field(default_factory=list)
 
 
 class DomainEvent(BaseModel):

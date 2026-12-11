@@ -8,6 +8,7 @@ dependencies = [
     "datapulse-lineage",
     "datapulse-profiling",
     "httpx>=0.29.0",
+    "langgraph>=0.3.0",
     "pydantic>=2.14.4",
     "sqlalchemy>=2.1.9",
     "sqlglot>=30.38.0",

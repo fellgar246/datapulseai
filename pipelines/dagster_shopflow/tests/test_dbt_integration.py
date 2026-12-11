@@ -228,13 +228,32 @@ def test_simulator_raw_and_dbt_build(
                 )
             ).all()
             assert set(profiled_runs) == {run.id for run, _ in first_runs}
+            test_run_ids = set(
+                session.scalars(
+                    select(PipelineRun.id).where(
+                        PipelineRun.external_run_id.in_([result.run_id, drifted_run.run_id])
+                    )
+                )
+            )
             profiles = ProfileRepository(session)
-            amount_nulls = profiles.series("staging.stg_orders", "amount", "null_pct", (None, None))
+            amount_nulls = [
+                point
+                for point in profiles.series(
+                    "staging.stg_orders", "amount", "null_pct", (None, None)
+                )
+                if point.pipeline_run_id in test_run_ids
+            ]
             assert [point.tick for point in amount_nulls] == [2, 3]
             assert amount_nulls[0].value == 0
             assert amount_nulls[1].value is not None
             assert amount_nulls[1].value > 0
-            freshness = profiles.series("raw.orders", None, "freshness_lag_seconds", (None, None))
+            freshness = [
+                point
+                for point in profiles.series(
+                    "raw.orders", None, "freshness_lag_seconds", (None, None)
+                )
+                if point.pipeline_run_id in test_run_ids
+            ]
             assert len(freshness) == 2
             assert all(point.value is not None and 0 <= point.value < 3600 for point in freshness)
             check, rule, drifted_orders = session.execute(

@@ -1,0 +1,1 @@
+Review the tool outputs gathered so far. Either call additional read-only tools to fill gaps in your evidence, call `submit_hypothesis` once you have at least 2 verified pieces of evidence, or call `escalate_incident` if the root cause cannot be determined.

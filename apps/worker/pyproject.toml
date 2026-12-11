@@ -3,7 +3,15 @@ name = "datapulse-worker"
 version = "0.1.0"
 description = "Background workers for agent investigations and plan executions."
 requires-python = ">=3.12,<3.13"
-dependencies = ["datapulse-agents", "datapulse-core", "datapulse-simulator"]
+dependencies = [
+    "datapulse-agents",
+    "datapulse-core",
+    "datapulse-simulator",
+    "typer>=0.29.3",
+]
+
+[project.entry-points."datapulse.cli"]
+incident = "datapulse_worker.cli:incident"
 
 [build-system]
 requires = ["uv_build>=0.9,<0.10"]

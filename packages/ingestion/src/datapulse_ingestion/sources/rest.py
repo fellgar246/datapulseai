@@ -23,10 +23,10 @@ text); converting them is the data contract's job.
 """
 
 import time
-from collections.abc import Callable, Generator, Iterator
+from collections.abc import Callable, Generator, Iterator, Mapping
 from contextlib import contextmanager
 from datetime import datetime
-from typing import Any
+from typing import Any, Protocol
 
 import httpx
 from pydantic import BaseModel, ValidationError
@@ -42,6 +42,22 @@ __all__ = ["DEFAULT_PAGE_SIZE", "DEFAULT_TIMEOUT", "RestSource"]
 DEFAULT_PAGE_SIZE = 100
 DEFAULT_TIMEOUT = 10.0
 """Seconds to wait for each request, connection included."""
+
+
+class _HttpResponse(Protocol):
+    @property
+    def content(self) -> bytes: ...
+    @property
+    def is_success(self) -> bool: ...
+    @property
+    def status_code(self) -> int: ...
+    @property
+    def headers(self) -> Mapping[str, str]: ...
+
+
+class _HttpClient(Protocol):
+    def get(self, url: str, *, params: Any = None) -> _HttpResponse: ...
+
 
 _logger = get_logger(__name__)
 
@@ -73,7 +89,7 @@ class RestSource:
 
     def __init__(
         self,
-        api: str | httpx.Client,
+        api: str | _HttpClient,
         path: str = "/payments",
         *,
         contract: type[BaseModel],
@@ -151,14 +167,14 @@ class RestSource:
                 page_number += 1
 
     @contextmanager
-    def _client(self) -> Generator[httpx.Client]:
-        if isinstance(self._api, httpx.Client):
+    def _client(self) -> Generator[_HttpClient]:
+        if not isinstance(self._api, str):
             yield self._api
             return
         with httpx.Client(base_url=self._api, timeout=self.timeout) as client:
             yield client
 
-    def _get_page(self, client: httpx.Client, params: dict[str, str | int]) -> _Page:
+    def _get_page(self, client: _HttpClient, params: dict[str, str | int]) -> _Page:
         response = self._get(client, params)
         try:
             return _Page.model_validate_json(response.content)
@@ -168,7 +184,7 @@ class RestSource:
                 context={"source": self.name, "path": self.path},
             ) from None
 
-    def _get(self, client: httpx.Client, params: dict[str, str | int]) -> httpx.Response:
+    def _get(self, client: _HttpClient, params: dict[str, str | int]) -> _HttpResponse:
         attempt = 0
         while True:
             retry_after: float | None = None
@@ -209,7 +225,7 @@ class RestSource:
             attempt += 1
 
 
-def _retry_after(response: httpx.Response) -> float | None:
+def _retry_after(response: _HttpResponse) -> float | None:
     """Return the `Retry-After` header in seconds when it is a number."""
     try:
         seconds = float(response.headers.get("retry-after", ""))

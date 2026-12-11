@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from datapulse_core.db.session import session_scope
 from datapulse_core.db.tables import DomainEventRecord
+from datapulse_core.errors import DependencyUnavailableError
 from datapulse_core.interfaces import Notifier, TaskQueue
 from datapulse_core.logging import get_logger
 from datapulse_core.models import AnomalyKind, DomainEvent, EventName, IncidentStatus, Severity
@@ -24,10 +25,13 @@ _logger = get_logger(__name__)
 class EventBus:
     """Deliver an event to all configured notifiers, isolating sink failures."""
 
-    def __init__(self, notifiers: Sequence[Notifier]) -> None:
+    def __init__(self, notifiers: Sequence[Notifier], *, required: Sequence[Notifier] = ()) -> None:
         self._notifiers = tuple(notifiers)
+        self._required = tuple(required)
 
     def publish(self, event: DomainEvent) -> None:
+        for notifier in self._required:
+            notifier.notify(event)
         for notifier in self._notifiers:
             try:
                 notifier.notify(event)
@@ -71,14 +75,17 @@ def dispatch_pending_events(sessions: sessionmaker[Session], bus: EventBus) -> i
             )
             if record is None:
                 break
-            bus.publish(
-                DomainEvent(
-                    name=cast(EventName, record.name),
-                    payload=record.payload,
-                    event_id=record.id,
-                    occurred_at=record.occurred_at,
-                )
+            event = DomainEvent(
+                name=cast(EventName, record.name),
+                payload=record.payload,
+                event_id=record.id,
+                occurred_at=record.occurred_at,
             )
+            try:
+                bus.publish(event)
+            except DependencyUnavailableError:
+                _logger.warning("required_event_delivery_pending", event_id=str(record.id))
+                break
             record.dispatched_at = datetime.now(UTC)
         dispatched += 1
     return dispatched

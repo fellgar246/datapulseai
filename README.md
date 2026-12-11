@@ -90,7 +90,7 @@ flowchart LR
 | Orchestration and transformation | Dagster, dbt-core + dbt-duckdb |
 | Lineage | OpenLineage, dbt manifest, sqlglot |
 | Agents | LangGraph + Anthropic SDK (Claude) |
-| Workers | Redis + arq |
+| Workers | Redis Streams consumer groups |
 | Observability | OpenTelemetry, Prometheus, Grafana, Langfuse |
 | Console | Next.js, TypeScript, shadcn/ui, React Flow |
 | Infrastructure | Docker Compose, GitHub Actions |
