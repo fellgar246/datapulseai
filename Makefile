@@ -31,11 +31,13 @@ test-critical: ## Run the critical tests used by push and pull request CI
 	$(UV) pytest -m "not llm" \
 		packages/agents/tests/unit/test_agent_budget.py \
 		packages/agents/tests/unit/test_sql_guardrails.py \
+		packages/agents/tests/unit/test_triage.py \
 		packages/core/tests/integration/test_metadata_store.py \
 		packages/core/tests/integration/test_incident_service.py \
 		apps/api/tests/integration/test_read_endpoints.py \
 		apps/worker/tests/integration/test_agent_recorder.py \
 		apps/worker/tests/integration/test_agent_tools.py \
+		apps/worker/tests/integration/test_triage.py \
 		pipelines/dagster_shopflow/tests/test_dbt_integration.py
 
 test-llm: ## Run only the tests that call a real LLM (needs an API key)

@@ -1,7 +1,7 @@
 """Persist agent activity and stop an investigation when its budget runs out."""
 
 from collections.abc import Generator
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from datetime import UTC, datetime
 from decimal import Decimal
 from time import perf_counter_ns
@@ -73,10 +73,12 @@ class AgentRecorder:
         *,
         result: dict[str, JsonValue] | None = None,
         error: str | None = None,
+        session: Session | None = None,
     ) -> None:
-        """Finalize an active run. Repeating the same outcome preserves the stored result."""
-        with session_scope(self._sessions) as session:
-            run = _locked_run(session, run_id)
+        """Finalize a run, optionally within the caller's transaction."""
+        scope = session_scope(self._sessions) if session is None else nullcontext(session)
+        with scope as db:
+            run = _locked_run(db, run_id)
             if run.outcome != outcome:
                 _require_active(run)
                 run.outcome = outcome

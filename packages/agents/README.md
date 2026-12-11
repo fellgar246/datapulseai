@@ -79,3 +79,9 @@ Use `datapulse_worker.runtime.agent_recorder(settings)` to record an investigati
 | `DATAPULSE_AGENT_MAX_COST_USD` | USD 0.50 |
 
 The recorder serializes operations within each run. A result that uses the last available tokens, cost, or step may finish the run. Another step will stop before doing work. Token usage and cost become known after a completion, so a single response may cross either limit. The recorder commits that step and the budget outcome before raising `BudgetExceededError`. If the incident is still investigating, the same transaction escalates it and records a timeline event. Pass `partial_summary` to record the known findings when a step hits a limit.
+
+## Incident triage
+
+Call `datapulse_worker.triage.triage_incident(settings, incident_id)` to classify an incident using `DATAPULSE_LLM_MODEL_FAST`. The agent requests one structured decision and records the completion and justification. A successful retry returns the decision already recorded for the incident.
+
+An `investigate` decision moves the incident to `investigating`. A `dismiss` decision resolves it. A `merge` moves linked anomalies and checks to another incident that is still open, resolves the duplicate, and adds a timeline entry to each incident. The model receives signal summaries and open incident IDs. The worker validates and applies the decision in a database transaction.

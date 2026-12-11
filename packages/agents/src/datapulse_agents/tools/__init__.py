@@ -46,7 +46,7 @@ from datapulse_lineage.queries import LineageQueries
 from datapulse_lineage.repository import LineageGraphCache
 from datapulse_profiling.repository import ProfileRepository
 
-__all__ = ["AgentTools", "untrusted_tool_result"]
+__all__ = ["AgentTools", "untrusted_json", "untrusted_tool_result"]
 
 _WAREHOUSE_ROWS = TypeAdapter(
     tuple[tuple[Any, ...], ...], config=ConfigDict(ser_json_bytes="base64")
@@ -55,9 +55,14 @@ _JSON_ROWS = TypeAdapter(tuple[tuple[JsonValue, ...], ...])
 _DELIMITER_ESCAPES = str.maketrans({"<": r"\u003c", ">": r"\u003e", "&": r"\u0026"})
 
 
+def untrusted_json(data: BaseModel) -> str:
+    """Escape characters that could imitate the delimiters around prompt data."""
+    return data.model_dump_json().translate(_DELIMITER_ESCAPES)
+
+
 def untrusted_tool_result(tool_use_id: str, result: BaseModel) -> LLMMessage:
     """Render JSON data inside delimiters that payload strings cannot imitate."""
-    payload = result.model_dump_json().translate(_DELIMITER_ESCAPES)
+    payload = untrusted_json(result)
     return LLMMessage(
         role="user",
         content=[
