@@ -222,8 +222,10 @@ def _checked_select(sql: str) -> _CheckedSelect:
                 _reject(
                     "statement", "agent SQL must contain only SELECT queries and literal values"
                 )
-            if isinstance(node, exp.Func) and (
-                node.sql_name() not in _FUNCTIONS or isinstance(node.parent, exp.Dot)
+            if (
+                isinstance(node, exp.Func)
+                and not isinstance(node, exp.Connector)
+                and (node.sql_name() not in _FUNCTIONS or isinstance(node.parent, exp.Dot))
             ):
                 _reject("function", "agent SQL may use only approved analytic functions")
         relations = _relations(statement)
