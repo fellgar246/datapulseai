@@ -22,6 +22,7 @@ EXPECTED_TABLES = {
     "documents",
     "domain_events",
     "incident_events",
+    "incident_stream_events",
     "incidents",
     "lineage_edges",
     "lineage_graph_version",

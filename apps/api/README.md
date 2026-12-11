@@ -58,6 +58,40 @@ These endpoints declare the `viewer` role.
 | `GET /api/v1/incidents` | Incident summaries. Filter by `status` and `severity`. |
 | `GET /api/v1/incidents/{id}` | Incident summary with linked checks and anomalies, the hypothesis, and plan summaries. |
 | `GET /api/v1/incidents/{id}/events` | Incident timeline with actor, event type, transition, and payload. |
+| `GET /api/v1/incidents/{id}/stream` | Server-Sent Events (`text/event-stream`) stream of live status changes, agent steps, hypotheses, and plan events. |
+
+## Incident SSE stream
+
+`GET /api/v1/incidents/{id}/stream` (minimum role: `viewer`) streams committed events for a single incident as `text/event-stream` (`Cache-Control: no-cache`, `X-Accel-Buffering: no`).
+
+Emitted event types:
+
+- `incident.status_changed`
+- `agent.step` (emitted as each step commits while an investigation is still running; exposes only operational metadata and PII-masked tool outputs, excluding prompts, raw tool arguments, and free-form model text)
+- `agent.hypothesis`
+- `plan.proposed`
+- `plan.executed`
+
+Every event includes an opaque SSE `id` backed by the incident's committed publication order and a JSON `data` envelope with `incident_id`, UTC ISO-8601 `ts`, and `payload`:
+
+```text
+id: <opaque-event-id>
+event: agent.step
+data: {"incident_id":"019b10a1-...","ts":"2026-12-11T16:00:00+00:00","payload":{"step_id":"019b10a3-...","agent":"rca","position":1,"step_type":"tool","name":"run_sql_readonly"}}
+```
+
+Consume with `curl` or a browser `EventSource`, and resume after a disconnect by passing the last received `id` verbatim in the `Last-Event-ID` header (treat the value as opaque):
+
+```bash
+# Start streaming from the beginning of the incident
+curl -N http://127.0.0.1:8000/api/v1/incidents/<incident-id>/stream
+
+# Resume after a disconnect without gaps or duplicates
+curl -N -H "Last-Event-ID: <last-received-event-id>" \
+  http://127.0.0.1:8000/api/v1/incidents/<incident-id>/stream
+```
+
+Unknown incident IDs return `404` (`not_found`), and a malformed `Last-Event-ID` returns `422` (`invalid_input`) as `application/problem+json`. Idle connections receive periodic `: keepalive` comments, and subscriptions are released immediately on client disconnect.
 
 Dataset paths and filters accept a UUID or lineage node ID such as `raw.orders`. Incident paths accept a UUID. Send timestamps with a timezone offset. For profiles, `from` includes its boundary and `to` excludes its boundary. Checks and anomalies use an inclusive `since` on the creation time.
 

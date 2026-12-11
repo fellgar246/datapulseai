@@ -57,6 +57,7 @@ __all__ = [
     "DomainEventRecord",
     "Incident",
     "IncidentEvent",
+    "IncidentStreamEvent",
     "LineageEdge",
     "LineageGraphVersion",
     "LineageNode",
@@ -372,6 +373,36 @@ class IncidentEvent(UUIDPrimaryKeyMixin, TimestampedMixin, Base):
     event_type: Mapped[str] = mapped_column(Text)
     from_status: Mapped[str | None] = mapped_column(Text)
     to_status: Mapped[str | None] = mapped_column(Text)
+    payload: Mapped[dict[str, Any]] = mapped_column(server_default=text("'{}'::jsonb"))
+
+
+class IncidentStreamEvent(UUIDPrimaryKeyMixin, TimestampedMixin, Base):
+    """Durable, per-incident ordered stream log of committed SSE events."""
+
+    __tablename__ = "incident_stream_events"
+    __table_args__ = (
+        UniqueConstraint("incident_id", "seq"),
+        UniqueConstraint("source", "source_id"),
+        one_of("source", ("incident_event", "agent_step")),
+        one_of(
+            "event_type",
+            (
+                "incident.status_changed",
+                "agent.step",
+                "agent.hypothesis",
+                "plan.proposed",
+                "plan.executed",
+            ),
+        ),
+        CheckConstraint("seq > 0", name="positive_seq"),
+    )
+
+    incident_id: Mapped[uuid.UUID] = mapped_column(_fk("incidents.id", ondelete="CASCADE"))
+    seq: Mapped[int] = mapped_column(BigInteger)
+    source: Mapped[str] = mapped_column(Text)
+    source_id: Mapped[uuid.UUID]
+    event_type: Mapped[str] = mapped_column(Text)
+    ts: Mapped[datetime]
     payload: Mapped[dict[str, Any]] = mapped_column(server_default=text("'{}'::jsonb"))
 
 

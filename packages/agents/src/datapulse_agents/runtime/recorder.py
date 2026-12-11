@@ -1,7 +1,7 @@
 """Persist agent activity and stop an investigation when its budget runs out."""
 
-from collections.abc import Generator
-from contextlib import contextmanager, nullcontext
+from collections.abc import Callable, Generator
+from contextlib import contextmanager, nullcontext, suppress
 from datetime import UTC, datetime
 from decimal import Decimal
 from time import perf_counter_ns
@@ -50,10 +50,17 @@ class StepResult(BaseModel):
 class AgentRecorder:
     """Use application sessions to record runs separately from agent tool access."""
 
-    def __init__(self, sessions: sessionmaker[Session], limits: BudgetLimits) -> None:
+    def __init__(
+        self,
+        sessions: sessionmaker[Session],
+        limits: BudgetLimits,
+        *,
+        on_commit: Callable[[UUID, str], None] | None = None,
+    ) -> None:
         self._sessions = sessions
         self._limits = limits
         self._incidents = IncidentService()
+        self._on_commit = on_commit
 
     def start(self, agent: AgentName, model: str, *, incident_id: UUID | None = None) -> UUID:
         with session_scope(self._sessions) as session:
@@ -135,8 +142,10 @@ class AgentRecorder:
     ) -> Generator[StepResult]:
         """Measure an operation while serializing steps for this run in the database."""
         failure: Exception | None = None
+        incident_id: UUID | None = None
         with session_scope(self._sessions) as session:
             run = _locked_run(session, run_id)
+            incident_id = run.incident_id
             _require_active(run)
             violation = self._limits.check(_usage(run), before_step=True)
             if violation is None:
@@ -173,6 +182,10 @@ class AgentRecorder:
                 self._exhaust(session, run, violation, partial_summary)
 
         # Both the evidence and any escalation must commit before stopping the caller.
+        if incident_id is not None and self._on_commit is not None:
+            event_name = "incident.status_changed" if violation is not None else "agent.step"
+            with suppress(Exception):
+                self._on_commit(incident_id, event_name)
         if violation is not None:
             raise BudgetExceededError(run_id, violation.details()) from failure
         if failure is not None:

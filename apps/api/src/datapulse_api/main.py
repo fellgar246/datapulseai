@@ -25,6 +25,7 @@ from datapulse_api.routers import (
     lineage_events,
     metrics,
     simulator,
+    stream,
 )
 from datapulse_core.db.session import create_db_engine, create_session_factory
 from datapulse_core.ids import new_id
@@ -129,6 +130,7 @@ def create_app(
     v1.include_router(anomalies.router)
     v1.include_router(incidents.router)
     v1.include_router(investigations.router)
+    v1.include_router(stream.router)
     v1.include_router(lineage.router)
     v1.include_router(lineage_events.router)
     v1.include_router(simulator.router)

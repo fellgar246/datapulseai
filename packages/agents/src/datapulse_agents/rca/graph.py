@@ -2,6 +2,8 @@
 
 import json
 import re
+from collections.abc import Callable
+from contextlib import suppress
 from typing import Any, Literal, cast
 from uuid import UUID
 
@@ -364,10 +366,12 @@ class RCAAgent:
         *,
         min_confidence: float = 0.5,
         prompt_version: str = PROMPT_VERSION,
+        on_commit: Callable[[UUID, str], None] | None = None,
     ) -> None:
         self._sessions = sessions
         self._model = model
-        self._recorder = AgentRecorder(sessions, limits)
+        self._on_commit = on_commit
+        self._recorder = AgentRecorder(sessions, limits, on_commit=on_commit)
         self._graph = build_rca_graph(
             sessions,
             provider,
@@ -397,7 +401,14 @@ class RCAAgent:
             code = exc.code if isinstance(exc, DataPulseError) else "rca_failed"
             self._recorder.finish(run_id, "failed", error=code)
             raise
-        return final_state["result"]
+        result = cast(RCAResult, final_state["result"])
+        if self._on_commit is not None:
+            event_name = (
+                "agent.hypothesis" if result.outcome == "accepted" else "incident.status_changed"
+            )
+            with suppress(Exception):
+                self._on_commit(incident_id, event_name)
+        return result
 
     def _prepare(self, incident_id: UUID) -> RCAContext:
         with session_scope(self._sessions) as session:

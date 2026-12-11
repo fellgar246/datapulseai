@@ -1,5 +1,7 @@
 """Classify and update one incident using a recorded fast-model completion."""
 
+from collections.abc import Callable
+from contextlib import suppress
 from uuid import UUID
 
 from sqlalchemy import literal, select, union_all, update
@@ -46,11 +48,14 @@ class TriageAgent:
         provider: LLMProvider,
         model: str,
         limits: BudgetLimits,
+        *,
+        on_commit: Callable[[UUID, str], None] | None = None,
     ) -> None:
         self._sessions = sessions
         self._provider = provider
         self._model = model
-        self._recorder = AgentRecorder(sessions, limits)
+        self._on_commit = on_commit
+        self._recorder = AgentRecorder(sessions, limits, on_commit=on_commit)
         self._incidents = IncidentService()
 
     def run(self, incident_id: UUID) -> TriageDecision:
@@ -78,6 +83,9 @@ class TriageAgent:
             code = exc.code if isinstance(exc, DataPulseError) else "triage_failed"
             self._recorder.finish(run_id, "failed", error=code)
             raise
+        if self._on_commit is not None:
+            with suppress(Exception):
+                self._on_commit(incident_id, "incident.status_changed")
         return decision
 
     def _prepare(self, incident_id: UUID) -> TriageContext | TriageDecision:

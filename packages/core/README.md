@@ -150,7 +150,7 @@ Domain code talks to the outside world only through the protocols in `datapulse_
 | Interface | Local adapter | Test double |
 |---|---|---|
 | `Warehouse` | `DuckDBWarehouse` | `DuckDBWarehouse()` in memory |
-| `Notifier` | `LogNotifier`, `WebhookNotifier` | `InMemoryNotifier` |
+| `Notifier` | `LogNotifier`, `WebhookNotifier`, `SseNotifier` | `InMemoryNotifier` |
 | `TaskQueue` | — | `InlineTaskQueue` |
 
 `DuckDBWarehouse` adds the safety rails the rest of the platform relies on:
