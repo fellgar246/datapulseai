@@ -28,3 +28,17 @@ Use `EVAL_ARGS` to select scenarios, change the seed list or reduce parallelism 
 ```bash
 make eval EVAL=detection EVAL_ARGS='--scenario late_payments --seeds 42 --workers 1 --reports-dir data/eval-smoke'
 ```
+
+## Agent benchmarks
+
+Run the benchmarks with Docker and an authorized Anthropic credential in your local environment or `.env`. The benchmark uses the configured reasoning model and agent budgets. `live` sends the synthetic benchmark prompts to the provider. `record` also saves responses to the configured cassette directory. A replay or scripted-provider test cannot measure live model accuracy, latency, or cost.
+
+```bash
+DATAPULSE_LLM_MODE=live make eval EVAL=sql
+DATAPULSE_LLM_MODE=live make eval EVAL=rca
+```
+
+- SQL runs a fault-free ShopFlow replay beginning January 1, 2026 with seed 42 and 48 ticks by default. It sends only the 50 natural-language questions to the assistant. It compares the assistant's guarded results with independently executed reference queries, including the ordering and truncation behavior of the 200-row result limit. The required accuracy is 80%.
+- RCA replays all seven faults with seeds 42, 43, and 44 by default. It runs the RCA graph on detected incidents using the end-of-replay warehouse. The simulator's root and category are used for scoring after the investigation. Missing incidents and unverified hypotheses count as misses. The benchmark reports top-1, top-3, and deterministic faithfulness, plus the recorded cost and measured investigation latency overall and by scenario.
+
+Each benchmark writes Markdown and JSON to `evals/reports/`. Reports include the model, mode, seeds, commit, and thresholds. The command exits with code 1 if a threshold fails. Use `EVAL_ARGS` to run an individual RCA scenario for diagnosis. The full benchmark uses all scenarios and default seeds.

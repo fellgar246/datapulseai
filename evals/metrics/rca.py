@@ -1,9 +1,10 @@
-"""RCA evaluation metrics: top-1, top-3, faithfulness, mean cost, and p95 latency (T-F4-13)."""
+"""RCA evaluation metrics for accuracy, faithfulness, mean cost, and p95 latency."""
 
 import math
 from collections import defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass
+from statistics import mean
 
 from evals.judges.faithfulness import FaithfulnessScore, score_faithfulness
 from pydantic import BaseModel, ConfigDict, Field
@@ -33,7 +34,7 @@ class RcaGroundTruth(BaseModel):
 
 
 class RcaThresholds(BaseModel):
-    """Evaluation thresholds for NFR-005, NFR-008, and NFR-012."""
+    """Minimum accuracy and maximum latency and cost for the benchmark."""
 
     model_config = ConfigDict(frozen=True, extra="ignore")
 
@@ -51,9 +52,10 @@ class RcaTrial:
     seed: int
     ground_truth: RcaGroundTruth
     hypothesis: RootCauseHypothesis | None
-    cost_usd: float
-    latency_s: float
+    cost_usd: float | None
+    latency_s: float | None
     faithfulness: FaithfulnessScore | None = None
+    error: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -65,10 +67,11 @@ class RcaTrialEvaluation:
     top1_hit: bool
     top3_hit: bool
     faithfulness: float
-    cost_usd: float
-    latency_s: float
+    cost_usd: float | None
+    latency_s: float | None
     predicted_root: str | None
     predicted_category: str | None
+    error: str | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -80,8 +83,8 @@ class ScenarioRcaSummary:
     top1_accuracy: float
     top3_accuracy: float
     mean_faithfulness: float
-    mean_cost_usd: float
-    p95_latency_s: float
+    mean_cost_usd: float | None
+    p95_latency_s: float | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -92,8 +95,8 @@ class RcaEvalReport:
     top1_accuracy: float
     top3_accuracy: float
     mean_faithfulness: float
-    mean_cost_usd: float
-    p95_latency_s: float
+    mean_cost_usd: float | None
+    p95_latency_s: float | None
     by_scenario: dict[str, ScenarioRcaSummary]
     checks: dict[str, bool]
     passed: bool
@@ -111,9 +114,9 @@ class RcaEvalReport:
             f"| Top-1 accuracy | {self.top1_accuracy:.2%} | {_flag(self.checks['rca_top1'])} |",
             f"| Top-3 accuracy | {self.top3_accuracy:.2%} | {_flag(self.checks['rca_top3'])} |",
             f"| Mean faithfulness | {self.mean_faithfulness:.2%} | — |",
-            f"| Mean cost (USD) | ${self.mean_cost_usd:.4f} | "
+            f"| Mean cost (USD) | {_display(self.mean_cost_usd, '.4f')} | "
             f"{_flag(self.checks['max_mean_cost_usd'])} |",
-            f"| p95 latency (s) | {self.p95_latency_s:.2f}s | "
+            f"| p95 latency (s) | {_display(self.p95_latency_s, '.2f')} | "
             f"{_flag(self.checks['max_p95_latency_s'])} |",
             "",
             "## By Scenario",
@@ -127,7 +130,7 @@ class RcaEvalReport:
             lines.append(
                 f"| `{s.scenario_id}` | {s.trials} | {s.top1_accuracy:.2%} | "
                 f"{s.top3_accuracy:.2%} | {s.mean_faithfulness:.2%} | "
-                f"${s.mean_cost_usd:.4f} | {s.p95_latency_s:.2f}s |"
+                f"{_display(s.mean_cost_usd, '.4f')} | {_display(s.p95_latency_s, '.2f')} |"
             )
         return "\n".join(lines) + "\n"
 
@@ -175,6 +178,7 @@ def evaluate_rca_trials(
             latency_s=trial.latency_s,
             predicted_root=hyp.root_node if hyp is not None else None,
             predicted_category=hyp.category if hyp is not None else None,
+            error=trial.error,
         )
         scored.append(ev)
         grouped[trial.scenario_id].append(ev)
@@ -183,8 +187,8 @@ def evaluate_rca_trials(
     top1_acc = sum(1 for item in scored if item.top1_hit) / total if total else 0.0
     top3_acc = sum(1 for item in scored if item.top3_hit) / total if total else 0.0
     mean_faith = sum(item.faithfulness for item in scored) / total if total else 0.0
-    mean_cost = sum(item.cost_usd for item in scored) / total if total else 0.0
-    p95_lat = percentile([item.latency_s for item in scored], 95.0)
+    mean_cost = _mean_cost(scored)
+    p95_lat = _p95_latency(scored)
 
     by_scenario: dict[str, ScenarioRcaSummary] = {}
     for scenario_id, items in sorted(grouped.items()):
@@ -195,15 +199,15 @@ def evaluate_rca_trials(
             top1_accuracy=sum(1 for i in items if i.top1_hit) / n,
             top3_accuracy=sum(1 for i in items if i.top3_hit) / n,
             mean_faithfulness=sum(i.faithfulness for i in items) / n,
-            mean_cost_usd=sum(i.cost_usd for i in items) / n,
-            p95_latency_s=percentile([i.latency_s for i in items], 95.0),
+            mean_cost_usd=_mean_cost(items),
+            p95_latency_s=_p95_latency(items),
         )
 
     checks = {
         "rca_top1": top1_acc >= limits.rca_top1,
         "rca_top3": top3_acc >= limits.rca_top3,
-        "max_p95_latency_s": p95_lat < limits.max_p95_latency_s,
-        "max_mean_cost_usd": mean_cost <= limits.max_mean_cost_usd,
+        "max_p95_latency_s": p95_lat is not None and p95_lat < limits.max_p95_latency_s,
+        "max_mean_cost_usd": mean_cost is not None and mean_cost <= limits.max_mean_cost_usd,
     }
     return RcaEvalReport(
         trials=total,
@@ -217,6 +221,20 @@ def evaluate_rca_trials(
         passed=all(checks.values()),
         results=tuple(scored),
     )
+
+
+def _mean_cost(items: Sequence[RcaTrialEvaluation]) -> float | None:
+    costs = [item.cost_usd for item in items if item.cost_usd is not None]
+    return mean(costs) if costs else None
+
+
+def _p95_latency(items: Sequence[RcaTrialEvaluation]) -> float | None:
+    latencies = [item.latency_s for item in items if item.latency_s is not None]
+    return percentile(latencies, 95.0) if latencies else None
+
+
+def _display(value: float | None, spec: str) -> str:
+    return format(value, spec) if value is not None else "—"
 
 
 def _flag(ok: bool) -> str:

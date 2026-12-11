@@ -1,4 +1,4 @@
-"""Run ShopFlow detection benchmarks and write reports."""
+"""Run ShopFlow detection, SQL, or RCA benchmarks and write reports."""
 
 import argparse
 import json
@@ -7,14 +7,18 @@ from concurrent.futures import ProcessPoolExecutor
 from dataclasses import asdict, dataclass
 from datetime import date
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal, cast
 
 import yaml
+from evals.agent_benchmarks import benchmark_rca_seed, benchmark_sql
 from evals.metrics.detection import DetectionMetrics, aggregate
+from evals.metrics.rca import RcaThresholds, evaluate_rca_trials
 from evals.replay import ROOT, SCENARIOS_DIR, Replay, replay
 from pydantic import BaseModel, ConfigDict, Field
 
-from datapulse_simulator.faults.schema import load_scenarios
+from datapulse_core.errors import DataPulseError
+from datapulse_core.settings import load_settings
+from datapulse_simulator.faults.schema import Scenario, load_scenarios
 
 DEFAULT_SEEDS = (42, 43, 44)
 
@@ -35,6 +39,10 @@ class Thresholds(BaseModel):
             ),
             "mttd_ticks": metrics.mttd_ticks is not None and metrics.mttd_ticks <= self.mttd_ticks,
         }
+
+
+class SqlThresholds(BaseModel):
+    sql_execution_accuracy: Annotated[float, Field(gt=0, le=1)]
 
 
 @dataclass(frozen=True, slots=True)
@@ -141,41 +149,124 @@ def _git(*args: str) -> str:
     return subprocess.check_output(["git", *args], cwd=ROOT, text=True).strip()
 
 
+def _agent_evaluation(
+    evaluation: Literal["sql", "rca"],
+    seeds: tuple[int, ...],
+    scenarios: list[Scenario],
+    ticks: int,
+    workers: int,
+    reports_dir: Path,
+    raw_limits: dict[str, float],
+) -> int:
+    settings = load_settings()
+    if settings.llm_mode == "replay":
+        raise ValueError("SQL and RCA benchmarks need DATAPULSE_LLM_MODE=live or record")
+    sha, dirty = _git("rev-parse", "--short", "HEAD"), bool(_git("status", "--porcelain"))
+    metadata = {
+        "evaluation": evaluation,
+        "date": date.today().isoformat(),
+        "sha": sha,
+        "dirty": dirty,
+        "provider": settings.llm_provider,
+        "mode": settings.llm_mode,
+        "model": settings.llm_model_reasoning,
+        "seeds": seeds,
+        "scenarios": [scenario.id for scenario in scenarios],
+        "ticks": ticks,
+    }
+    print(f"Evaluating {evaluation.upper()} with {settings.llm_model_reasoning}", flush=True)
+    if evaluation == "sql":
+        sql_limits = SqlThresholds.model_validate(raw_limits)
+        sql_report = benchmark_sql(seeds[0], ticks, settings, sql_limits.sql_execution_accuracy)
+        sql_status = "Passed" if sql_report.passed else "Failed"
+        report_text = (
+            "# ShopFlow SQL evaluation\n\n"
+            f"{sql_status}. Execution accuracy {sql_report.execution_accuracy:.2%} "
+            f"({sql_report.matched}/{sql_report.total}), threshold {sql_report.threshold:.0%}.\n\n"
+            "| Category | Execution accuracy |\n|---|---:|\n"
+            + "".join(
+                f"| {name} | {value:.2%} |\n" for name, value in sql_report.by_category.items()
+            )
+        )
+        payload = metadata | asdict(sql_report)
+    else:
+        rca_limits = RcaThresholds.model_validate(
+            raw_limits | {"max_mean_cost_usd": settings.agent_max_cost_usd}
+        )
+        with ProcessPoolExecutor(max_workers=min(workers, len(seeds))) as pool:
+            futures = [
+                pool.submit(benchmark_rca_seed, seed, scenarios, ticks, settings) for seed in seeds
+            ]
+            trials = [trial for future in futures for trial in future.result()]
+        rca_report = evaluate_rca_trials(trials, thresholds=rca_limits)
+        report_text = rca_report.markdown()
+        payload = metadata | asdict(rca_report) | {"thresholds": rca_limits.model_dump()}
+
+    reports_dir.mkdir(parents=True, exist_ok=True)
+    prefix = f"{metadata['date']}-{sha}-{evaluation}"
+    markdown = reports_dir / f"{prefix}.md"
+    structured = reports_dir / f"{prefix}.json"
+    report_text += (
+        f"\nCommit `{sha}`{' with local changes' if dirty else ''}. "
+        f"Model `{settings.llm_model_reasoning}` in `{settings.llm_mode}` mode.\n"
+    )
+    markdown.write_text(report_text, encoding="utf-8")
+    structured.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    print(markdown)
+    print(structured)
+    return 0 if payload["passed"] else 1
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--eval", choices=("detection",), default="detection")
-    parser.add_argument("--seeds", type=int, nargs="+", default=DEFAULT_SEEDS)
+    parser.add_argument("--eval", choices=("detection", "sql", "rca"), default="detection")
+    parser.add_argument("--seeds", type=int, nargs="+")
     parser.add_argument("--scenario", action="append", default=[])
     parser.add_argument("--ticks", type=int, default=48)
     parser.add_argument("--workers", type=int, default=3)
     parser.add_argument("--reports-dir", type=Path, default=ROOT / "evals" / "reports")
     args = parser.parse_args()
 
-    seeds: tuple[int, ...] = tuple(args.seeds)
+    default_seeds = DEFAULT_SEEDS[:1] if args.eval == "sql" else DEFAULT_SEEDS
+    seeds: tuple[int, ...] = tuple(args.seeds) if args.seeds is not None else default_seeds
     if len(set(seeds)) != len(seeds) or any(seed < 0 or seed >= 2**63 for seed in seeds):
         parser.error("seeds must be distinct nonnegative 63-bit integers")
     if args.workers < 1:
         parser.error("--workers must be positive")
-    catalog = load_scenarios(SCENARIOS_DIR)
-    chosen: tuple[str, ...] = tuple(dict.fromkeys(args.scenario or sorted(catalog)))
-    if unknown := set(chosen) - catalog.keys():
-        parser.error("unknown scenarios: " + ", ".join(sorted(unknown)))
-    scenarios = [catalog[name] for name in chosen]
-    last_required_tick = max(
-        max(
-            scenario.end_tick or scenario.start_tick,
-            scenario.start_tick + scenario.expected.max_ticks_to_detect,
+    scenarios: list[Scenario] = []
+    if args.eval == "sql":
+        if args.scenario or len(seeds) != 1:
+            parser.error("SQL evaluation needs a single seed and a fault-free run")
+        minimum_ticks = 25  # The golden questions include the second UTC day of the replay.
+    else:
+        catalog = load_scenarios(SCENARIOS_DIR)
+        chosen: tuple[str, ...] = tuple(dict.fromkeys(args.scenario or sorted(catalog)))
+        if unknown := set(chosen) - catalog.keys():
+            parser.error("unknown scenarios: " + ", ".join(sorted(unknown)))
+        scenarios = [catalog[name] for name in chosen]
+        minimum_ticks = 1 + max(
+            max(
+                scenario.end_tick or scenario.start_tick,
+                scenario.start_tick + scenario.expected.max_ticks_to_detect,
+            )
+            for scenario in scenarios
         )
-        for scenario in scenarios
-    )
-    if args.ticks <= last_required_tick:
-        parser.error(
-            f"--ticks must be at least {last_required_tick + 1} for the selected scenarios"
-        )
+    if args.ticks < minimum_ticks:
+        parser.error(f"--ticks must be at least {minimum_ticks} for this evaluation")
 
-    thresholds = Thresholds.model_validate(
-        yaml.safe_load((ROOT / "evals" / "thresholds.yaml").read_text(encoding="utf-8"))
+    raw_limits = cast(
+        dict[str, float],
+        yaml.safe_load((ROOT / "evals" / "thresholds.yaml").read_text(encoding="utf-8")),
     )
+    if args.eval != "detection":
+        try:
+            return _agent_evaluation(
+                args.eval, seeds, scenarios, args.ticks, args.workers, args.reports_dir, raw_limits
+            )
+        except (DataPulseError, ValueError) as exc:
+            parser.exit(2, f"Agent evaluation could not complete: {exc}\n")
+
+    thresholds = Thresholds.model_validate(raw_limits)
     sha, dirty = _git("rev-parse", "--short", "HEAD"), bool(_git("status", "--porcelain"))
     print(f"Evaluating {len(scenarios)} scenarios across {len(seeds)} seeds", flush=True)
     with ProcessPoolExecutor(max_workers=min(args.workers, len(seeds))) as pool:

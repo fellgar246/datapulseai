@@ -81,7 +81,7 @@ demo: ## Start the local stack and run the 48-tick ShopFlow demo
 	bash scripts/demo.sh
 
 EVAL ?= detection
-eval: ## Run the ShopFlow detection evaluation
+eval: ## Run the ShopFlow detection, SQL, or RCA evaluation
 	$(UV) python -m evals.run_evals --eval "$(EVAL)" $(EVAL_ARGS)
 
 pre-commit: ## Run every pre-commit hook on all files

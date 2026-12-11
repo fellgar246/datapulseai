@@ -1,4 +1,4 @@
-"""Tests for the 50-question ShopFlow SQL golden set and execution accuracy metrics (T-F4-12)."""
+"""Tests for the ShopFlow SQL golden set and execution accuracy metrics."""
 
 from decimal import Decimal
 from pathlib import Path
@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 from evals.metrics.sql import (
     DEFAULT_SQL_ACCURACY_THRESHOLD,
+    SqlCandidate,
     evaluate_sql_golden,
     load_golden_questions,
     results_match,
@@ -194,14 +195,23 @@ def test_golden_set_has_50_valid_questions_covering_all_categories() -> None:
         assert canonical
 
 
-def test_all_50_golden_queries_execute_cleanly_and_meet_accuracy_threshold(tmp_path: Path) -> None:
+def test_all_50_reference_queries_execute_and_the_scorer_reports_thresholds(tmp_path: Path) -> None:
     questions = load_golden_questions()
     with DuckDBWarehouse(tmp_path / "shopflow_eval.duckdb") as warehouse:
         _seed_shopflow_warehouse(warehouse)
+        references = {question.question: question.reference_sql for question in questions}
+
+        def run_reference(sql: str) -> QueryResult:
+            return warehouse.query(sql, limit=200)
+
+        def fixture_answer(question: str) -> SqlCandidate:
+            sql = references[question]
+            return SqlCandidate(sql=sql, result=run_reference(sql))
+
         perfect = evaluate_sql_golden(
             questions,
-            warehouse,
-            lambda q: q.reference_sql,
+            run_reference,
+            fixture_answer,
             threshold=DEFAULT_SQL_ACCURACY_THRESHOLD,
         )
         assert perfect.total == 50
@@ -210,24 +220,26 @@ def test_all_50_golden_queries_execute_cleanly_and_meet_accuracy_threshold(tmp_p
         assert perfect.passed is True
         assert all(score == 1.0 for score in perfect.by_category.values())
 
-        # Simulate 80% accuracy (40/50) -> still passes NFR-009 threshold.
+        correct = {question.question for question in questions[:40]}
         at_threshold = evaluate_sql_golden(
             questions,
-            warehouse,
-            lambda q: (
-                q.reference_sql
-                if int(q.id.split("_")[1]) <= 10 or q.category == "aggregation"
-                else None
-            ),
+            run_reference,
+            lambda question: fixture_answer(question) if question in correct else SqlCandidate(),
             threshold=0.80,
         )
-        assert at_threshold.execution_accuracy >= 0.80
+        assert at_threshold.execution_accuracy == 0.80
         assert at_threshold.passed is True
 
         # Simulate 0% accuracy -> fails threshold.
-        failing = evaluate_sql_golden(questions, warehouse, lambda _q: None, threshold=0.80)
+        failing = evaluate_sql_golden(
+            questions,
+            run_reference,
+            lambda _question: SqlCandidate(error="guardrail rejection"),
+            threshold=0.80,
+        )
         assert failing.execution_accuracy == 0.0
         assert failing.passed is False
+        assert failing.results[0].error == "guardrail rejection"
 
 
 def test_results_match_handles_numeric_tolerance_and_row_ordering() -> None:
@@ -243,3 +255,11 @@ def test_results_match_handles_numeric_tolerance_and_row_ordering() -> None:
     )
     assert results_match(ref, reordered, ordered=False) is True
     assert results_match(ref, reordered, ordered=True) is False
+
+
+def test_truncated_unordered_reference_fails_before_scoring() -> None:
+    question = load_golden_questions()[0]
+    truncated = QueryResult(columns=("n",), rows=((1,),), truncated=True)
+
+    with pytest.raises(ValueError, match=f"{question.id} requires explicit ordering"):
+        evaluate_sql_golden([question], lambda _sql: truncated, lambda _question: SqlCandidate())

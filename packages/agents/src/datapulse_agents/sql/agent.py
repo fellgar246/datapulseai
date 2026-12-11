@@ -86,7 +86,11 @@ class SqlAgent:
                         messages = [
                             *messages,
                             _assistant_turn(response),
-                            build_retry_message(exc.message, version=self._prompt_version),
+                            build_retry_message(
+                                response.tool_calls[0].id,
+                                exc.message,
+                                version=self._prompt_version,
+                            ),
                         ]
                         continue
                     rejected = SqlAssistantAnswer(

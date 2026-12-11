@@ -18,7 +18,7 @@ import httpx
 import pytest
 import uvicorn
 from fastapi import FastAPI
-from sqlalchemy import Engine, create_engine, text
+from sqlalchemy import Engine, create_engine, select, text
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import QueuePool
 
@@ -26,7 +26,7 @@ from datapulse_agents.runtime.budget import BudgetLimits
 from datapulse_agents.runtime.recorder import AgentRecorder
 from datapulse_api.main import create_app
 from datapulse_core.db.session import create_session_factory
-from datapulse_core.db.tables import AgentStep, Incident, IncidentEvent
+from datapulse_core.db.tables import AgentStep, Incident, IncidentEvent, IncidentStreamEvent
 from datapulse_core.ids import new_id
 from datapulse_core.incidents.service import IncidentService
 from datapulse_core.notifiers.sse import SAFE_AGENT_STEP_FIELDS, SseNotifier
@@ -169,6 +169,81 @@ def test_stream_returns_404_for_missing_incident_and_422_for_bad_cursor(
             assert bad_cursor.json()["code"] == "invalid_input"
 
     asyncio.run(_run())
+
+
+@pytest.mark.parametrize("already_published", [False, True])
+def test_stream_projects_safe_hypothesis_fields_on_publish_and_replay(
+    api_engine: Engine, stream_url: str, already_published: bool
+) -> None:
+    incident_id = _create_incident(api_engine)
+    sensitive = "synthetic-pii@example.test"
+    hypothesis = {
+        "root_node": "source.orders",
+        "category": "schema_change",
+        "confidence": 0.9,
+        "alternatives": ["raw.orders", sensitive],
+        "explanation": f"Examined {sensitive}",
+        "evidence": [
+            {
+                "kind": "query",
+                "valid": True,
+                "summary": sensitive,
+                "query": f"SELECT '{sensitive}'",
+            },
+            {"kind": "knowledge", "valid": False, "citation": {"title": sensitive}},
+        ],
+    }
+    with Session(api_engine) as session, session.begin():
+        event = IncidentEvent(
+            incident_id=incident_id,
+            actor_type="agent",
+            actor="rca",
+            event_type="agent.hypothesis",
+            payload=hypothesis,
+        )
+        session.add(event)
+        if already_published:
+            session.flush()
+            session.add(
+                IncidentStreamEvent(
+                    incident_id=incident_id,
+                    seq=1,
+                    source="incident_event",
+                    source_id=event.id,
+                    event_type=event.event_type,
+                    ts=event.created_at,
+                    payload=hypothesis,
+                )
+            )
+
+    async def _run() -> None:
+        async with (
+            httpx.AsyncClient(base_url=stream_url) as client,
+            client.stream("GET", f"/api/v1/incidents/{incident_id}/stream") as response,
+        ):
+            assert response.status_code == 200
+            streamed = await _next_event(_iter_sse(response))
+            assert streamed.id == "v2:1"
+            assert streamed.event == "agent.hypothesis"
+            assert sensitive not in json.dumps(streamed.data)
+            assert streamed.data["payload"] == {
+                "root_node": "source.orders",
+                "category": "schema_change",
+                "confidence": 0.9,
+                "alternatives": ["raw.orders"],
+                "evidence": [
+                    {"kind": "query", "valid": True},
+                    {"kind": "knowledge", "valid": False},
+                ],
+            }
+
+    asyncio.run(_run())
+    if not already_published:
+        with Session(api_engine) as session:
+            stored = session.scalars(
+                select(IncidentStreamEvent).where(IncidentStreamEvent.incident_id == incident_id)
+            ).one()
+            assert sensitive not in json.dumps(stored.payload)
 
 
 def test_stream_delivers_live_steps_before_completion_in_order_and_isolates_incidents(

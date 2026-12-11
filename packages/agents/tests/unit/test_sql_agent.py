@@ -1,13 +1,18 @@
 """Unit tests for the SQL assistant agent, catalog selection, and 1x guardrail retry."""
 
+import json
 from contextlib import contextmanager
 from decimal import Decimal
 from typing import Any
 from unittest.mock import MagicMock, patch
 from uuid import UUID
 
+import httpx
 import pytest
+from pydantic import SecretStr
 
+from datapulse_agents.llm.anthropic import AnthropicProvider
+from datapulse_agents.llm.pricing import Pricing
 from datapulse_agents.runtime.budget import BudgetLimits
 from datapulse_agents.sql import (
     PROMPT_VERSION,
@@ -227,34 +232,57 @@ def test_sql_agent_includes_only_relevant_tables_and_returns_query_result_and_ex
 
 def test_sql_agent_retries_once_on_guardrail_rejection_and_succeeds() -> None:
     catalog = _sample_catalog()
-    provider = ScriptedProvider(
-        [
-            _sql_response("DELETE FROM raw.products", "Delete bad products."),
-            _sql_response(
-                "SELECT count(*) AS n FROM raw.products",
-                "Counts rows in raw.products.",
-            ),
-        ]
-    )
+    model = "claude-sonnet-5-5"
+    requests: list[list[dict[str, Any]]] = []
+    sql = iter(["DELETE FROM raw.products", "SELECT count(*) AS n FROM raw.products"])
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        messages = json.loads(request.content)["messages"]
+        requests.append(messages)
+        if len(requests) == 2:
+            previous = messages[-2]["content"][0]
+            result = messages[-1]["content"][0]
+            assert previous["type"] == "tool_use"
+            assert result["type"] == "tool_result"
+            assert result["tool_use_id"] == previous["id"]
+            assert result["is_error"] is True
+            assert "only SELECT statements are allowed" in result["content"]
+        return httpx.Response(
+            200,
+            json={
+                "model": model,
+                "usage": {"input_tokens": 50, "output_tokens": 20},
+                "stop_reason": "tool_use",
+                "content": [
+                    {
+                        "type": "tool_use",
+                        "id": f"toolu_{len(requests)}",
+                        "name": SUBMIT_SQL_TOOL,
+                        "input": {"sql": next(sql), "explanation": "Product totals"},
+                    }
+                ],
+            },
+        )
+
     tools = StubTools(
         [
             InvalidInputError("only SELECT statements are allowed"),
             RunSqlOutput(columns=("n",), rows=((15,),), truncated=False, elapsed_ms=1.0),
         ]
     )
-    agent = SqlAgent(
-        MagicMock(),
-        provider,
-        tools,  # type: ignore[arg-type]
-        "test-reasoning",
-        BudgetLimits(max_steps=10, max_tokens=50_000, max_cost_usd=Decimal(1)),
-    )
-    agent._recorder = FakeRecorder()  # type: ignore[assignment]
-
     with (
+        httpx.Client(transport=httpx.MockTransport(respond)) as http_client,
         patch("datapulse_agents.sql.agent.session_scope") as scope,
         patch("datapulse_agents.sql.agent.load_catalog", return_value=catalog),
     ):
+        agent = SqlAgent(
+            MagicMock(),
+            AnthropicProvider(SecretStr("test-key"), Pricing.load(), client=http_client),
+            tools,  # type: ignore[arg-type]
+            model,
+            BudgetLimits(max_steps=10, max_tokens=50_000, max_cost_usd=Decimal(1)),
+        )
+        agent._recorder = FakeRecorder()  # type: ignore[assignment]
         scope.return_value.__enter__.return_value = MagicMock()
         answer = agent.ask("How many products are in the catalog?")
 
@@ -263,8 +291,7 @@ def test_sql_agent_retries_once_on_guardrail_rejection_and_succeeds() -> None:
     assert answer.rejection_reason is None
     assert answer.result is not None
     assert answer.result.rows == ((15,),)
-    assert len(provider.requests) == 2
-    assert "only SELECT statements are allowed" in str(provider.requests[1].messages[-1].content)
+    assert len(requests) == 2
 
 
 def test_sql_agent_returns_rejection_reason_after_second_guardrail_failure() -> None:

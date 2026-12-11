@@ -5,6 +5,7 @@ import subprocess
 from collections.abc import Generator, Sequence
 from contextlib import contextmanager, redirect_stderr, redirect_stdout
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from secrets import token_urlsafe
 from shutil import copytree, ignore_patterns
@@ -49,6 +50,13 @@ class Replay:
     pipeline_runs: int
     incidents: int
     incident_events: int
+
+
+@dataclass(frozen=True, slots=True)
+class ReplayWorkspace:
+    database: Database
+    warehouse_path: Path
+    result: Replay
 
 
 @contextmanager
@@ -120,9 +128,19 @@ def _database() -> Generator[Database]:
 
 def replay(seed: int, scenarios: Sequence[Scenario], ticks: int) -> Replay:
     """Evaluate one seed in its own process, database and artifact directories."""
+    with replay_workspace(seed, scenarios, ticks) as workspace:
+        return workspace.result
+
+
+@contextmanager
+def replay_workspace(
+    seed: int, scenarios: Sequence[Scenario], ticks: int, *, start: datetime | None = None
+) -> Generator[ReplayWorkspace]:
+    """Expose the isolated pipeline's metadata and warehouse until scoring finishes."""
     with TemporaryDirectory(prefix=f"datapulse-eval-{seed}-") as temp, _database() as database:
         workspace = Path(temp)
         project = workspace / "dbt"
+        warehouse_path = workspace / "warehouse.duckdb"
         copytree(DBT_DIR, project, ignore=ignore_patterns("target", "logs"))
         settings = SimulatorSettings(
             _env_file=None,  # pyright: ignore[reportCallIssue]
@@ -132,22 +150,32 @@ def replay(seed: int, scenarios: Sequence[Scenario], ticks: int) -> Replay:
             scenarios_dir=SCENARIOS_DIR,
             dbt_project_dir=project,
         )
-        # These settings are local to the worker and shared by the dbt and raw assets.
-        os.environ.update(
-            DATAPULSE_DB_PIPELINE_URL=database.url_for("datapulse_pipeline"),
-            DATAPULSE_WAREHOUSE_KIND="duckdb",
-            DATAPULSE_WAREHOUSE_PATH=str(workspace / "warehouse.duckdb"),
-            DATAPULSE_SIM_STATE_PATH=str(settings.state_path),
-            DATAPULSE_LANDING_DIR=str(settings.landing_dir),
-            DATAPULSE_INCIDENT_MIN_SEVERITY="medium",
-            DATAPULSE_INCIDENT_GROUP_WINDOW_TICKS="3",
-        )
+        if start is not None:
+            settings = settings.model_copy(update={"start": start})
+        # These settings are shared by the dbt and raw assets during the replay.
+        replay_env = {
+            "DATAPULSE_DB_PIPELINE_URL": database.url_for("datapulse_pipeline"),
+            "DATAPULSE_WAREHOUSE_KIND": "duckdb",
+            "DATAPULSE_WAREHOUSE_PATH": str(warehouse_path),
+            "DATAPULSE_SIM_STATE_PATH": str(settings.state_path),
+            "DATAPULSE_LANDING_DIR": str(settings.landing_dir),
+            "DATAPULSE_INCIDENT_MIN_SEVERITY": "medium",
+            "DATAPULSE_INCIDENT_GROUP_WINDOW_TICKS": "3",
+        }
         pipeline = database.engine_for("datapulse_pipeline")
         sources = database.engine_for("datapulse_simulator")
+        previous = {key: os.environ.get(key) for key in replay_env}
+        os.environ.update(replay_env)
         try:
             _run_ticks(settings, pipeline, sources, scenarios, ticks, workspace / "dagster.log")
-            return _read_results(pipeline, seed, scenarios, ticks, settings.state_path)
+            result = _read_results(pipeline, seed, scenarios, ticks, settings.state_path)
+            yield ReplayWorkspace(database, warehouse_path, result)
         finally:
+            for key, value in previous.items():
+                if value is None:
+                    os.environ.pop(key, None)
+                else:
+                    os.environ[key] = value
             pipeline.dispose()
             sources.dispose()
 

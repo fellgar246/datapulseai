@@ -1,4 +1,4 @@
-# ShopFlow SQL Golden Set (50 questions) for T-F4-12 / NFR-009.
+# ShopFlow SQL Golden Set (50 questions).
 # Covers: aggregation (15), join (13), date_filter (11), window (11).
 # Every reference query is a valid read-only DuckDB SELECT passing AgentSqlReader guardrails.
 version: 1
@@ -103,9 +103,9 @@ questions:
 
   - id: join_02
     category: join
-    ordered: false
-    question: "How many placed orders does each product SKU have?"
-    reference_sql: "SELECT p.sku, count(*) AS order_count FROM staging.stg_orders AS o INNER JOIN staging.stg_products AS p ON o.product_id = p.product_id WHERE o.status = 'placed' GROUP BY p.sku"
+    ordered: true
+    question: "How many placed orders does each product SKU have? Sort by SKU ascending."
+    reference_sql: "SELECT p.sku, count(*) AS order_count FROM staging.stg_orders AS o INNER JOIN staging.stg_products AS p ON o.product_id = p.product_id WHERE o.status = 'placed' GROUP BY p.sku ORDER BY p.sku ASC"
 
   - id: join_03
     category: join
