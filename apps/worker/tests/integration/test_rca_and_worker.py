@@ -10,6 +10,10 @@ from uuid import UUID
 
 import duckdb
 import pytest
+from evals.agent_benchmarks import score_rca_workspace
+from evals.metrics.detection import SeedResult, Signal, Trial
+from evals.metrics.rca import evaluate_rca_trials
+from evals.replay import SCENARIOS_DIR, Replay, ReplayWorkspace
 from fastapi.testclient import TestClient
 from sqlalchemy import Engine, select
 from sqlalchemy.orm import Session
@@ -44,6 +48,7 @@ from datapulse_dagster_shopflow.definitions import defs
 from datapulse_dagster_shopflow.hooks import PROFILE_AS_OF_TAG
 from datapulse_simulator.cli import app as datapulse_cli
 from datapulse_simulator.faults.log import DuckDBFaultLog
+from datapulse_simulator.faults.schema import load_scenarios
 from datapulse_simulator.runner import Simulator, SimulatorSettings, SourcePublisher
 from datapulse_simulator.sinks import PostgresPaymentStore, PostgresSink, create_app
 from datapulse_worker import rca as worker_rca
@@ -458,6 +463,31 @@ def test_rca_escalates_when_evidence_digest_does_not_match_warehouse(
         incident = session.get(Incident, incident_id)
         assert incident is not None
         assert incident.status == "escalated"
+
+
+def test_rca_benchmark_measures_verified_run_and_counts_a_missed_incident(
+    migrated: Database, pipeline_engine: Engine, seeded_settings: Settings
+) -> None:
+    incident = _seed_schema_drift_incident(pipeline_engine)
+    catalog = load_scenarios(SCENARIOS_DIR)
+    detected, missed = catalog["schema_drift_amount"], catalog["late_payments"]
+    signal = Signal(30, "raw.orders", "schema_change", "anomaly", str(incident))
+    trials = [Trial(42, detected.id, 30, 30, 2, signal), Trial(42, missed.id, 24, 29, 2)]
+    replay = Replay(42, 48, SeedResult(trials, 0, 0, []), 1, 1, 1)
+    workspace = ReplayWorkspace(migrated, seeded_settings.warehouse_path, replay)
+    provider = ScriptedProvider(_rca_schema_drift_responses(seeded_settings.llm_model_reasoning))
+
+    measurements = score_rca_workspace(workspace, [detected, missed], seeded_settings, provider)
+    report = evaluate_rca_trials(measurements)
+
+    assert report.top1_accuracy == report.top3_accuracy == 0.5
+    assert not report.passed
+    assert report.results[0].predicted_root == "source.orders"
+    assert report.results[0].cost_usd == report.mean_cost_usd == 0.003
+    assert report.p95_latency_s is not None
+    assert report.p95_latency_s > 0
+    assert report.by_scenario[missed.id].p95_latency_s is None
+    assert report.results[1].error == "no_detected_incident"
 
 
 def test_rca_budget_exhaustion_escalates_incident(

@@ -76,7 +76,7 @@ Emitted event types:
 
 - `incident.status_changed`
 - `agent.step` (emitted as each step commits while an investigation is still running; exposes only operational metadata and PII-masked tool outputs, excluding prompts, raw tool arguments, and free-form model text)
-- `agent.hypothesis`
+- `agent.hypothesis` (root, category, confidence, candidate nodes, and evidence kind and verification status)
 - `plan.proposed`
 - `plan.executed`
 

@@ -193,7 +193,7 @@ def build_rca_graph(
                     payload = _extract_tool_output(tool_message)
                     if _has_observation(kind, payload):
                         observed_evidence[call.id] = kind, result_digest(payload)
-            messages.append(tool_message)
+            messages.append(_annotate_tool_call_id(tool_message, call.id))
 
         return {
             "messages": messages,
@@ -424,6 +424,20 @@ class RCAAgent:
                 incident=RCAIncident.model_validate(incident),
                 signals=_signals(session, incident_id),
             )
+
+
+def _annotate_tool_call_id(message: LLMMessage, call_id: str) -> LLMMessage:
+    """Prefix each tool_result block with its exact `tool_call_id` so the model can cite it."""
+    if not isinstance(message.content, list):
+        return message
+    updated: list[dict[str, Any]] = []
+    for block in message.content:
+        raw = block.get("content")
+        if block.get("type") == "tool_result" and isinstance(raw, str):
+            updated.append({**block, "content": f"tool_call_id: {call_id}\n{raw}"})
+        else:
+            updated.append(block)
+    return LLMMessage(role=message.role, content=updated)
 
 
 def _extract_sql_output(message: LLMMessage) -> RunSqlOutput | None:

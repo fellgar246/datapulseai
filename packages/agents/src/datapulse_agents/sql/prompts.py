@@ -67,11 +67,23 @@ def build_initial_messages(
     return [LLMMessage(role="user", content=content)]
 
 
-def build_retry_message(feedback: str, *, version: str = PROMPT_VERSION) -> LLMMessage:
-    """Build the single retry turn describing why the previous SQL was rejected."""
+def build_retry_message(
+    tool_use_id: str, feedback: str, *, version: str = PROMPT_VERSION
+) -> LLMMessage:
+    """Reply to the proposal tool with the validation error before asking for a retry."""
     template = load_prompt("retry", version)
     content = template.format(feedback=feedback.translate(_DELIMITER_ESCAPES))
-    return LLMMessage(role="user", content=content)
+    return LLMMessage(
+        role="user",
+        content=[
+            {
+                "type": "tool_result",
+                "tool_use_id": tool_use_id,
+                "is_error": True,
+                "content": content,
+            }
+        ],
+    )
 
 
 def build_sql_request(

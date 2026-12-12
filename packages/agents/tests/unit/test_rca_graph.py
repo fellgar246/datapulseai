@@ -26,6 +26,7 @@ from datapulse_agents.rca.prompts import (
     parse_hypothesis_call,
 )
 from datapulse_agents.tools import untrusted_tool_result
+from datapulse_agents.tools.changes import GetRecentChangesOutput
 from datapulse_agents.tools.models import (
     GetLineageOutput,
     LineageEdgeOutput,
@@ -84,6 +85,13 @@ class StubTools:
                         upstream="source.orders", downstream="raw.orders", origin="openlineage"
                     ),
                 ),
+            )
+        if call.name == "get_recent_changes":
+            return GetRecentChangesOutput(
+                dataset=str(call.arguments.get("node_id", "raw.orders")),
+                commits=(),
+                schema_diffs=(),
+                deploys=(),
             )
         if call.name == "run_sql_readonly":
             return self.run_sql_readonly(RunSqlInput(query=call.arguments["query"]))
@@ -475,3 +483,260 @@ def test_rca_graph_escalates_when_model_requests_escalation() -> None:
     assert "Insufficient telemetry" in (result.escalation_reason or "")
     assert incident.status == "escalated"
     assert recorder.finished[-1][1] == "escalated"
+
+
+def test_rca_graph_exposes_tool_call_id_and_distinguishes_origin_from_raw_symptom() -> None:
+    incident_id = new_id()
+    run_id = new_id()
+    sql = "SELECT max(created_at) AS latest_ts FROM raw.payments"
+    sql_out = RunSqlOutput(
+        columns=("latest_ts",),
+        rows=(("2026-01-01T10:00:00+00:00",),),
+        truncated=False,
+        elapsed_ms=1.0,
+    )
+    tools = StubTools({sql: sql_out})
+    recorder = FakeRecorder()
+    incident = _incident(incident_id)
+    fake_session = FakeSession(incident)
+    seen_requests: list[LLMRequest] = []
+
+    class CapturingProvider(ScriptedProvider):
+        def complete(self, request: LLMRequest) -> LLMResponse:
+            seen_requests.append(request)
+            return super().complete(request)
+
+    provider = CapturingProvider(
+        [
+            _response(
+                ToolCall(
+                    id="call_lin_1", name="get_lineage", arguments={"node_id": "raw.payments"}
+                ),
+                ToolCall(id="call_sql_1", name="run_sql_readonly", arguments={"query": sql}),
+            ),
+            _response(
+                ToolCall(
+                    id="call_submit_1",
+                    name=SUBMIT_HYPOTHESIS_TOOL,
+                    arguments={
+                        "root_node": "source.payments",
+                        "category": "late_data",
+                        "explanation": (
+                            "Latest payment timestamp stalled in raw.payments, originating in "
+                            "the upstream source.payments feed."
+                        ),
+                        "evidence": [
+                            {
+                                "kind": "lineage",
+                                "summary": "Upstream source feeds raw landing table.",
+                                "tool_call_id": "call_lin_1",
+                            },
+                            {
+                                "kind": "query",
+                                "summary": "Latest timestamp lagged behind current tick.",
+                                "query": sql,
+                            },
+                        ],
+                        "confidence": 0.85,
+                        "alternatives": ["raw.payments"],
+                    },
+                )
+            ),
+        ]
+    )
+
+    graph = build_rca_graph(
+        lambda: fake_session,  # type: ignore[arg-type]
+        provider,
+        tools,  # type: ignore[arg-type]
+        recorder,  # type: ignore[arg-type]
+        "test-reasoning",
+        min_confidence=0.5,
+    )
+    final = graph.invoke(
+        {
+            "incident_id": incident_id,
+            "run_id": run_id,
+            "context": _context(incident_id),
+            "messages": [],
+            "pending_tool_calls": [],
+            "query_digests": {},
+        }
+    )
+
+    # Second LLM request must expose exact tool_call_id headers on tool_result messages.
+    tool_texts = [
+        block["content"]
+        for msg in seen_requests[1].messages
+        if isinstance(msg.content, list)
+        for block in msg.content
+        if block.get("type") == "tool_result"
+    ]
+    assert any(text.startswith("tool_call_id: call_lin_1\n") for text in tool_texts)
+    assert any(text.startswith("tool_call_id: call_sql_1\n") for text in tool_texts)
+
+    result = final["result"]
+    assert result.outcome == "accepted"
+    assert result.hypothesis is not None
+    assert result.hypothesis.root_node == "source.payments"
+    assert result.hypothesis.category == "late_data"
+    assert result.hypothesis.alternatives == ["raw.payments"]
+    assert all(item.valid is True for item in result.hypothesis.evidence)
+
+
+def test_rca_graph_rules_out_competing_upstream_cause_for_downstream_transform_logic() -> None:
+    incident_id = new_id()
+    run_id = new_id()
+    sql_raw = "SELECT count(*) AS cnt, count(distinct order_id) AS uniq FROM raw.orders"
+    sql_mart = "SELECT sum(order_count) AS mart_orders FROM marts.daily_revenue"
+    tools = StubTools(
+        {
+            sql_raw: RunSqlOutput(
+                columns=("cnt", "uniq"), rows=((500, 500),), truncated=False, elapsed_ms=1.0
+            ),
+            sql_mart: RunSqlOutput(
+                columns=("mart_orders",), rows=((50000,),), truncated=False, elapsed_ms=1.0
+            ),
+        }
+    )
+    recorder = FakeRecorder()
+    incident = _incident(incident_id)
+    fake_session = FakeSession(incident)
+
+    provider = ScriptedProvider(
+        [
+            _response(
+                ToolCall(id="call_raw", name="run_sql_readonly", arguments={"query": sql_raw}),
+                ToolCall(id="call_mart", name="run_sql_readonly", arguments={"query": sql_mart}),
+            ),
+            _response(
+                ToolCall(
+                    id="call_sub",
+                    name=SUBMIT_HYPOTHESIS_TOOL,
+                    arguments={
+                        "root_node": "marts.daily_revenue",
+                        "category": "transform_logic",
+                        "explanation": (
+                            "raw.orders has unique order_ids (500/500), ruling out duplicate "
+                            "ingestion, while marts.daily_revenue reports 50000 orders "
+                            "(100x fanout)."
+                        ),
+                        "evidence": [
+                            {
+                                "kind": "query",
+                                "summary": "raw.orders has 500 distinct order_ids (no duplicates).",
+                                "query": sql_raw,
+                            },
+                            {
+                                "kind": "query",
+                                "summary": "marts.daily_revenue totals 50000 orders (join fanout).",
+                                "query": sql_mart,
+                            },
+                        ],
+                        "confidence": 0.9,
+                        "alternatives": ["raw.orders"],
+                    },
+                )
+            ),
+        ]
+    )
+
+    graph = build_rca_graph(
+        lambda: fake_session,  # type: ignore[arg-type]
+        provider,
+        tools,  # type: ignore[arg-type]
+        recorder,  # type: ignore[arg-type]
+        "test-reasoning",
+        min_confidence=0.5,
+    )
+    final = graph.invoke(
+        {
+            "incident_id": incident_id,
+            "run_id": run_id,
+            "context": _context(incident_id),
+            "messages": [],
+            "pending_tool_calls": [],
+            "query_digests": {},
+        }
+    )
+
+    result = final["result"]
+    assert result.outcome == "accepted"
+    assert result.hypothesis is not None
+    assert result.hypothesis.root_node == "marts.daily_revenue"
+    assert result.hypothesis.category == "transform_logic"
+    assert all(item.valid is True for item in result.hypothesis.evidence)
+
+
+def test_rca_graph_rejects_empty_observation_and_escalates_on_insufficient_evidence() -> None:
+    incident_id = new_id()
+    run_id = new_id()
+    tools = StubTools({})
+    recorder = FakeRecorder()
+    incident = _incident(incident_id)
+    fake_session = FakeSession(incident)
+
+    provider = ScriptedProvider(
+        [
+            _response(
+                ToolCall(id="call_lin", name="get_lineage", arguments={"node_id": "raw.orders"}),
+                ToolCall(
+                    id="call_chg_empty",
+                    name="get_recent_changes",
+                    arguments={"node_id": "raw.orders"},
+                ),
+            ),
+            _response(
+                ToolCall(
+                    id="call_sub",
+                    name=SUBMIT_HYPOTHESIS_TOOL,
+                    arguments={
+                        "root_node": "source.orders",
+                        "category": "upstream_bug",
+                        "explanation": "Citing empty change output should fail verification.",
+                        "evidence": [
+                            {
+                                "kind": "lineage",
+                                "summary": "source.orders -> raw.orders",
+                                "tool_call_id": "call_lin",
+                            },
+                            {
+                                "kind": "change",
+                                "summary": "No changes found.",
+                                "tool_call_id": "call_chg_empty",
+                            },
+                        ],
+                        "confidence": 0.85,
+                    },
+                )
+            ),
+        ]
+    )
+
+    graph = build_rca_graph(
+        lambda: fake_session,  # type: ignore[arg-type]
+        provider,
+        tools,  # type: ignore[arg-type]
+        recorder,  # type: ignore[arg-type]
+        "test-reasoning",
+        min_confidence=0.5,
+    )
+    final = graph.invoke(
+        {
+            "incident_id": incident_id,
+            "run_id": run_id,
+            "context": _context(incident_id),
+            "messages": [],
+            "pending_tool_calls": [],
+            "query_digests": {},
+        }
+    )
+
+    result = final["result"]
+    assert result.outcome == "escalated"
+    assert result.escalation_reason == "insufficient_valid_evidence"
+    assert result.verification is not None
+    assert result.verification.valid_evidence_count == 1
+    assert result.verification.invalid_evidence_count == 1
+    assert result.verification.hypothesis.evidence[0].valid is True
+    assert result.verification.hypothesis.evidence[1].valid is False

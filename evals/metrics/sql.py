@@ -1,4 +1,4 @@
-"""Golden set loader and execution accuracy evaluation for the SQL agent (T-F4-12)."""
+"""Golden set loader and execution accuracy evaluation for the SQL agent."""
 
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -10,13 +10,14 @@ from typing import Annotated, Any, Literal
 import yaml
 from pydantic import BaseModel, ConfigDict, Field
 
-from datapulse_core.interfaces import QueryResult, Warehouse
+from datapulse_core.interfaces import QueryResult
 
 __all__ = [
     "DEFAULT_GOLDEN_PATH",
     "DEFAULT_SQL_ACCURACY_THRESHOLD",
     "GoldenQuestion",
     "GoldenSet",
+    "SqlCandidate",
     "SqlCategory",
     "SqlEvalMetrics",
     "SqlQuestionResult",
@@ -79,6 +80,15 @@ class SqlQuestionResult:
 
 
 @dataclass(frozen=True, slots=True)
+class SqlCandidate:
+    """The SQL and bounded result returned by the assistant after guardrail checks."""
+
+    sql: str | None = None
+    result: QueryResult | None = None
+    error: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class SqlEvalMetrics:
     """Aggregate execution accuracy across the SQL golden set."""
 
@@ -102,7 +112,9 @@ def results_match(
     Column aliases are ignored (only column count and row values are compared).
     When `ordered` is False, rows are compared as multisets.
     """
-    if len(reference.columns) != len(candidate.columns):
+    if reference.truncated != candidate.truncated or len(reference.columns) != len(
+        candidate.columns
+    ):
         return False
     if len(reference.rows) != len(candidate.rows):
         return False
@@ -128,12 +140,12 @@ def results_match(
 
 def evaluate_sql_golden(
     questions: Sequence[GoldenQuestion],
-    warehouse: Warehouse,
-    generate_sql: Callable[[GoldenQuestion], str | None],
+    run_reference: Callable[[str], QueryResult],
+    answer: Callable[[str], SqlCandidate],
     *,
     threshold: float = DEFAULT_SQL_ACCURACY_THRESHOLD,
 ) -> SqlEvalMetrics:
-    """Execute reference and candidate SQL on `warehouse` and compute execution accuracy."""
+    """Compare independently executed references with results from the assistant."""
     outcomes: list[SqlQuestionResult] = []
     category_totals: dict[SqlCategory, int] = {
         "aggregation": 0,
@@ -148,38 +160,22 @@ def evaluate_sql_golden(
         "window": 0,
     }
 
+    references: list[QueryResult] = []
     for item in questions:
-        category_totals[item.category] += 1
-        ref_result = warehouse.query(item.reference_sql, limit=200)
-        candidate_sql = generate_sql(item)
-        if not candidate_sql:
-            outcomes.append(
-                SqlQuestionResult(
-                    question_id=item.id,
-                    category=item.category,
-                    reference_sql=item.reference_sql,
-                    candidate_sql=None,
-                    matched=False,
-                    error="no candidate SQL produced",
-                )
-            )
-            continue
         try:
-            cand_result = warehouse.query(candidate_sql, limit=200)
+            ref_result = run_reference(item.reference_sql)
         except Exception as exc:
-            outcomes.append(
-                SqlQuestionResult(
-                    question_id=item.id,
-                    category=item.category,
-                    reference_sql=item.reference_sql,
-                    candidate_sql=candidate_sql,
-                    matched=False,
-                    error=f"{type(exc).__name__}: {exc}",
-                )
-            )
-            continue
+            raise ValueError(f"Reference query failed for {item.id}: {exc}") from exc
+        if ref_result.truncated and not item.ordered:
+            raise ValueError(f"Truncated reference result for {item.id} requires explicit ordering")
+        references.append(ref_result)
 
-        matched = results_match(ref_result, cand_result, ordered=item.ordered)
+    for item, ref_result in zip(questions, references, strict=True):
+        category_totals[item.category] += 1
+        candidate = answer(item.question)
+        matched = candidate.result is not None and results_match(
+            ref_result, candidate.result, ordered=item.ordered
+        )
         if matched:
             category_matches[item.category] += 1
         outcomes.append(
@@ -187,8 +183,9 @@ def evaluate_sql_golden(
                 question_id=item.id,
                 category=item.category,
                 reference_sql=item.reference_sql,
-                candidate_sql=candidate_sql,
+                candidate_sql=candidate.sql,
                 matched=matched,
+                error=candidate.error,
             )
         )
 

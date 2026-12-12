@@ -1,9 +1,10 @@
 """SSE event formatting, durable publication cursor, safe payload projection, and Redis wake-up."""
 
 import json
+import re
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Any, Literal, cast
+from typing import Any, Literal, cast, get_args
 from uuid import UUID
 
 from redis import Redis
@@ -16,7 +17,12 @@ from sqlalchemy.orm import Session
 from datapulse_core.db.tables import AgentRun, AgentStep, IncidentEvent, IncidentStreamEvent
 from datapulse_core.errors import InvalidInputError
 from datapulse_core.logging import get_logger
-from datapulse_core.models import DomainEvent
+from datapulse_core.models import (
+    LINEAGE_NODE_ID_PATTERN,
+    DomainEvent,
+    EvidenceKind,
+    RootCauseCategory,
+)
 
 __all__ = [
     "INCIDENT_EVENT_SSE_TYPES",
@@ -78,31 +84,26 @@ SAFE_AGENT_STEP_FIELDS: frozenset[str] = frozenset(
 
 _CURSOR_VERSION = "v2"
 _STATUS_PAYLOAD_KEYS = (
+    "from",
+    "to",
+    "actor",
+    "actor_type",
     "decision",
     "severity",
-    "justification",
-    "reason",
     "merge_into",
     "agent_run_id",
 )
-_HYPOTHESIS_KEYS = (
-    "root_node",
-    "category",
-    "explanation",
-    "evidence",
-    "confidence",
-    "alternatives",
-)
-_EVIDENCE_KEYS = ("kind", "summary", "query", "result_digest", "citation", "valid")
 _PLAN_PROPOSED_KEYS = (
     "plan_id",
     "risk",
     "action",
     "target_nodes",
     "requires_approvers",
-    "rationale",
 )
 _PLAN_EXECUTED_KEYS = ("plan_id", "outcome")
+_NODE_ID = re.compile(LINEAGE_NODE_ID_PATTERN)
+_EVIDENCE_KINDS = get_args(EvidenceKind)
+_ROOT_CAUSE_CATEGORIES = get_args(RootCauseCategory)
 
 _logger = get_logger(__name__)
 
@@ -287,13 +288,18 @@ def fetch_incident_stream_events(
     next_cursor = cursor
     for row in rows:
         next_cursor = StreamCursor(row.seq)
+        event_type = cast(SseEventType, row.event_type)
         events.append(
             SseEvent(
                 id=next_cursor.encode(),
-                event=cast(SseEventType, row.event_type),
+                event=event_type,
                 incident_id=incident_id,
                 ts=row.ts,
-                payload=row.payload,
+                payload=(
+                    row.payload
+                    if event_type == "agent.step"
+                    else _public_incident_payload(event_type, row.payload)
+                ),
             )
         )
     return events, next_cursor
@@ -302,32 +308,59 @@ def fetch_incident_stream_events(
 def _incident_event_payload(row: IncidentEvent, event_type: SseEventType) -> dict[str, Any]:
     raw: dict[str, Any] = row.payload or {}
     if event_type == "incident.status_changed":
-        result: dict[str, Any] = {
+        raw = {
+            **raw,
             "from": row.from_status,
             "to": row.to_status,
             "actor": row.actor,
             "actor_type": row.actor_type,
         }
-        for key in _STATUS_PAYLOAD_KEYS:
-            if key in raw:
-                result[key] = raw[key]
-        return result
+    return _public_incident_payload(event_type, raw)
+
+
+def _public_incident_payload(event_type: SseEventType, raw: dict[str, Any]) -> dict[str, Any]:
+    """Use the same public projection for new events and previously stored journal entries."""
     if event_type == "agent.hypothesis":
-        result = {key: raw[key] for key in _HYPOTHESIS_KEYS if key in raw}
-        evidence = result.get("evidence")
-        if isinstance(evidence, list):
-            items: list[dict[str, Any]] = []
-            for item in cast(list[object], evidence):
-                if isinstance(item, dict):
-                    entry = cast(dict[str, Any], item)
-                    items.append({k: entry[k] for k in _EVIDENCE_KEYS if k in entry})
-            result["evidence"] = items
-        return result
-    if event_type == "plan.proposed":
-        return {key: raw[key] for key in _PLAN_PROPOSED_KEYS if key in raw}
-    if event_type == "plan.executed":
-        return {key: raw[key] for key in _PLAN_EXECUTED_KEYS if key in raw}
-    return {}
+        return _public_hypothesis(raw)
+    keys = {
+        "incident.status_changed": _STATUS_PAYLOAD_KEYS,
+        "plan.proposed": _PLAN_PROPOSED_KEYS,
+        "plan.executed": _PLAN_EXECUTED_KEYS,
+    }.get(event_type, ())
+    return {key: raw[key] for key in keys if key in raw}
+
+
+def _public_hypothesis(raw: dict[str, Any]) -> dict[str, Any]:
+    """Keep RCA classifications and evidence metadata without SQL or model-written prose."""
+    result: dict[str, Any] = {}
+    root = raw.get("root_node")
+    if isinstance(root, str) and _NODE_ID.fullmatch(root):
+        result["root_node"] = root
+    category = raw.get("category")
+    if category in _ROOT_CAUSE_CATEGORIES:
+        result["category"] = category
+    confidence = raw.get("confidence")
+    if isinstance(confidence, (int, float)) and 0 <= confidence <= 1:
+        result["confidence"] = confidence
+    alternatives = raw.get("alternatives")
+    if isinstance(alternatives, list):
+        result["alternatives"] = [
+            item
+            for item in cast(list[object], alternatives)
+            if isinstance(item, str) and _NODE_ID.fullmatch(item)
+        ]
+    evidence = raw.get("evidence")
+    if isinstance(evidence, list):
+        items: list[dict[str, Any]] = []
+        for item in cast(list[object], evidence):
+            if not isinstance(item, dict):
+                continue
+            entry = cast(dict[str, object], item)
+            kind, valid = entry.get("kind"), entry.get("valid")
+            if kind in _EVIDENCE_KINDS:
+                items.append({"kind": kind, "valid": valid if isinstance(valid, bool) else None})
+        result["evidence"] = items
+    return result
 
 
 def _agent_step_payload(step: AgentStep, agent_name: str) -> dict[str, Any]:

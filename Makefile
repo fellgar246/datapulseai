@@ -30,6 +30,8 @@ test: ## Run tests, excluding the ones that call a real LLM
 test-critical: ## Run the critical tests used by push and pull request CI
 	$(UV) pytest -m "not llm" \
 		packages/agents/tests/unit/test_agent_budget.py \
+		packages/agents/tests/unit/test_llm_provider.py \
+		packages/agents/tests/unit/test_openai_provider.py \
 		packages/agents/tests/unit/test_rca_graph.py \
 		packages/agents/tests/unit/test_rca_verify.py \
 		packages/agents/tests/unit/test_sql_agent.py \
@@ -50,6 +52,7 @@ test-critical: ## Run the critical tests used by push and pull request CI
 		apps/worker/tests/integration/test_agent_recorder.py \
 		apps/worker/tests/integration/test_agent_tools.py \
 		apps/worker/tests/integration/test_investigation_queue.py \
+		apps/worker/tests/integration/test_openai_integration.py \
 		apps/worker/tests/integration/test_rca_and_worker.py \
 		apps/worker/tests/integration/test_triage.py \
 		pipelines/dagster_shopflow/tests/test_dbt_integration.py \
@@ -81,7 +84,7 @@ demo: ## Start the local stack and run the 48-tick ShopFlow demo
 	bash scripts/demo.sh
 
 EVAL ?= detection
-eval: ## Run the ShopFlow detection evaluation
+eval: ## Run the ShopFlow detection, SQL, or RCA evaluation
 	$(UV) python -m evals.run_evals --eval "$(EVAL)" $(EVAL_ARGS)
 
 pre-commit: ## Run every pre-commit hook on all files

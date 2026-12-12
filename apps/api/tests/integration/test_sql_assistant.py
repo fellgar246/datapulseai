@@ -1,10 +1,13 @@
 """Integration tests for POST /api/v1/sql-assistant/ask with PostgreSQL and DuckDB."""
 
 from collections.abc import Iterator
+from decimal import Decimal
 from pathlib import Path
 
 import duckdb
 import pytest
+from evals.agent_benchmarks import score_sql_agent
+from evals.metrics.sql import GoldenQuestion
 from fastapi.testclient import TestClient
 from sqlalchemy import Engine, select
 from sqlalchemy.orm import Session
@@ -222,3 +225,53 @@ def test_sql_assistant_retries_once_after_guardrail_rejection_and_handles_double
         assert rej_body["attempts"] == 2
         assert rej_body["result"] is None
         assert rej_body["rejection_reason"]
+
+
+def test_sql_benchmark_scores_guarded_agent_output(
+    migrated: Database, api_engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    question = "What is the total gross revenue?"
+    reference = "SELECT sum(gross_revenue) FROM marts.daily_revenue"
+    candidate = "SELECT sum(gross_revenue) AS total_amount FROM marts.daily_revenue"
+    examples = (
+        GoldenQuestion(
+            id="sum", category="aggregation", question=question, reference_sql=reference
+        ),
+        GoldenQuestion(
+            id="count",
+            category="aggregation",
+            question="How many country rows are there?",
+            reference_sql="SELECT count(*) FROM marts.daily_revenue",
+        ),
+    )
+    monkeypatch.setattr("evals.agent_benchmarks.load_golden_questions", lambda: examples)
+    wh = tmp_path / "benchmark.duckdb"
+    _seed_warehouse(wh)
+    provider = ScriptedProvider(
+        [_reply(candidate, "Adds revenue."), _reply("SELECT 0 AS n", "Returns zero.")]
+    )
+    agent_engine = migrated.engine_for("datapulse_agent")
+    try:
+        tools = AgentTools(
+            create_session_factory(agent_engine),
+            AgentSqlReader(lambda: DuckDBWarehouse.for_agent(wh)),
+        )
+        agent = SqlAgent(
+            create_session_factory(api_engine),
+            provider,
+            tools,
+            "fixture-reasoning",
+            BudgetLimits(max_steps=10, max_tokens=5_000, max_cost_usd=Decimal("1")),
+        )
+        report = score_sql_agent(agent, tools, 0.80)
+    finally:
+        agent_engine.dispose()
+
+    assert report.execution_accuracy == 0.5
+    assert not report.passed
+    assert report.results[0].candidate_sql == candidate
+    assert report.results[0].matched
+    assert not report.results[1].matched
+    prompt = str(provider.requests[0].messages[0].content)
+    assert question in prompt
+    assert reference not in prompt
