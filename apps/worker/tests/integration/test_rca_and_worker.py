@@ -19,6 +19,7 @@ from sqlalchemy import Engine, select
 from sqlalchemy.orm import Session
 from typer.testing import CliRunner
 
+from datapulse_agents.rca.graph import _failed_reconciliations
 from datapulse_agents.rca.prompts import SUBMIT_HYPOTHESIS_TOOL
 from datapulse_agents.runtime.budget import BudgetExceededError
 from datapulse_core.db.session import create_session_factory
@@ -463,6 +464,49 @@ def test_rca_escalates_when_evidence_digest_does_not_match_warehouse(
         incident = session.get(Incident, incident_id)
         assert incident is not None
         assert incident.status == "escalated"
+
+
+def test_rca_context_includes_business_expressions_for_failed_reconciliations(
+    api_engine: Engine, pipeline_engine: Engine
+) -> None:
+    incident_id = _seed_schema_drift_incident(pipeline_engine)
+    left = "SELECT count(*) FROM staging.orders"
+    right = "SELECT sum(order_count) FROM marts.order_totals"
+    with Session(pipeline_engine) as session, session.begin():
+        signal = session.scalars(
+            select(CheckResult).where(CheckResult.incident_id == incident_id)
+        ).one()
+        rule = QualityRule(
+            rule_key=f"order_totals_{new_id().hex}",
+            dataset_id=signal.dataset_id,
+            rule_type="reconciliation",
+            severity="high",
+            origin="yaml",
+            definition={"left": left, "right": right},
+        )
+        session.add(rule)
+        session.flush()
+        session.add_all(
+            [
+                CheckResult(
+                    rule_id=rule.id,
+                    pipeline_run_id=signal.pipeline_run_id,
+                    dataset_id=signal.dataset_id,
+                    incident_id=incident_id,
+                    status=status,
+                    severity="high",
+                )
+                for status in ("failed", "failed", "passed")
+            ]
+        )
+        rule_key = rule.rule_key
+
+    with Session(api_engine) as session:
+        [check] = _failed_reconciliations(session, incident_id)
+    assert check.rule_key == rule_key
+    assert check.first_failed_tick == 30
+    assert check.left_sql == left
+    assert check.right_sql == right
 
 
 def test_rca_benchmark_measures_verified_run_and_counts_a_missed_incident(

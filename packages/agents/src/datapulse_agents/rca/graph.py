@@ -9,7 +9,7 @@ from uuid import UUID
 
 from langgraph.graph import END, START, StateGraph  # pyright: ignore[reportMissingTypeStubs]
 from pydantic import ValidationError
-from sqlalchemy import literal, select, union_all
+from sqlalchemy import func, literal, select, union_all
 from sqlalchemy.orm import Session, sessionmaker
 
 from datapulse_agents.rca.prompts import (
@@ -23,9 +23,11 @@ from datapulse_agents.rca.prompts import (
     parse_escalation_call,
     parse_hypothesis_call,
 )
+from datapulse_agents.rca.reconciliation import reconciliation_diagnostic
 from datapulse_agents.rca.state import (
     RCAContext,
     RCAIncident,
+    RCAReconciliation,
     RCAResult,
     RCASignal,
     RCAState,
@@ -33,8 +35,8 @@ from datapulse_agents.rca.state import (
 from datapulse_agents.rca.verify import query_result_digest, result_digest, verify_hypothesis
 from datapulse_agents.runtime.budget import BudgetExceededError, BudgetLimits
 from datapulse_agents.runtime.recorder import AgentRecorder
-from datapulse_agents.tools import AgentTools
-from datapulse_agents.tools.models import RunSqlOutput
+from datapulse_agents.tools import AgentTools, untrusted_json
+from datapulse_agents.tools.models import RunSqlInput, RunSqlOutput
 from datapulse_core.db.session import session_scope
 from datapulse_core.db.tables import (
     Anomaly,
@@ -42,6 +44,7 @@ from datapulse_core.db.tables import (
     Dataset,
     Incident,
     IncidentEvent,
+    PipelineRun,
     QualityRule,
 )
 from datapulse_core.errors import (
@@ -50,8 +53,9 @@ from datapulse_core.errors import (
     InvalidTransitionError,
     NotFoundError,
 )
+from datapulse_core.ids import new_id
 from datapulse_core.incidents.service import IncidentService
-from datapulse_core.interfaces import LLMMessage, LLMProvider, LLMResponse
+from datapulse_core.interfaces import LLMMessage, LLMProvider, LLMResponse, ToolCall
 from datapulse_core.models import EvidenceKind
 
 __all__ = ["RCAAgent", "build_rca_graph"]
@@ -143,17 +147,57 @@ def build_rca_graph(
     def plan_node(state: RCAState) -> dict[str, Any]:
         context = state["context"]
         messages = build_plan_messages(context, version=prompt_version)
+        query_digests = dict(state.get("query_digests", {}))
+        diagnostic = reconciliation_diagnostic(context.reconciliations)
+        observed = False
+        if diagnostic is not None:
+            query = diagnostic.query
+            call = ToolCall(id=str(new_id()), name="run_sql_readonly", arguments={"query": query})
+            try:
+                evidence = recorder.call_tool(state["run_id"], tools, call)
+            except BudgetExceededError:
+                raise
+            except DataPulseError:
+                pass  # Retain the failed tool step and continue with the regular investigation.
+            else:
+                result = _extract_sql_output(evidence)
+                if result is not None and result.rows:
+                    observed = True
+                    query_digests[normalize_sql(query)] = query_result_digest(result)
+                    messages.append(
+                        LLMMessage(
+                            role="user",
+                            content=(
+                                f"{diagnostic.guidance}\n"
+                                "Use get_check_results for the rule's dataset and "
+                                "first_failed_tick. Also check upstream lineage or recent changes "
+                                "on that dataset. Use direction=up for upstream lineage. Only "
+                                "cite calls with non-empty outputs. Copy the supplied SQL exactly "
+                                "when citing this recorded query.\n"
+                                f"<untrusted_tool_output>\n{untrusted_json(diagnostic.rule)}\n"
+                                "</untrusted_tool_output>\n"
+                                f"<untrusted_query>\n{untrusted_json(RunSqlInput(query=query))}\n"
+                                "</untrusted_query>\n"
+                                f"<untrusted_tool_output>\n{untrusted_json(result)}\n"
+                                "</untrusted_tool_output>"
+                            ),
+                        )
+                    )
         candidate_root = context.incident.candidate_root_node or "unknown"
         response = recorder.complete(
             state["run_id"],
             provider,
-            build_rca_request(model, messages, tools.specs, version=prompt_version),
+            build_rca_request(
+                model, messages, tools.specs, version=prompt_version, allow_decision=not observed
+            ),
             partial_summary=f"RCA planned investigation starting from {candidate_root}.",
         )
         update = _process_reasoning_response(
-            {**state, "messages": messages},
+            {**state, "messages": messages, "query_digests": query_digests},
             response,
         )
+        update["query_digests"] = query_digests
+        update["reconciliation_observed"] = observed
         update["plan_summary"] = response.content.strip() or f"Investigating {candidate_root}"
         return update
 
@@ -203,17 +247,55 @@ def build_rca_graph(
         }
 
     def hypothesize_node(state: RCAState) -> dict[str, Any]:
+        deciding = bool(state.get("reconciliation_observed") and state.get("observed_evidence"))
+        instruction = load_prompt("hypothesize", prompt_version)
+        if deciding:
+            instruction = (
+                "Use the recorded reconciliation query and at least one independent observed "
+                "tool result. Keep only verified non-empty evidence. Call exactly one decision "
+                "tool. Cite the supplied diagnostic by copying its SQL exactly."
+            )
         messages = [
             *state.get("messages", []),
-            LLMMessage(role="user", content=load_prompt("hypothesize", prompt_version)),
+            LLMMessage(role="user", content=instruction),
         ]
+        read_tools = () if deciding else tools.specs
         response = recorder.complete(
             state["run_id"],
             provider,
-            build_rca_request(model, messages, tools.specs, version=prompt_version),
+            build_rca_request(model, messages, read_tools, version=prompt_version),
             partial_summary=state.get("plan_summary", "RCA evaluated tool evidence."),
         )
-        return _process_reasoning_response({**state, "messages": messages}, response)
+        ambiguous = len(response.tool_calls) > 1 and any(
+            call.name in (SUBMIT_HYPOTHESIS_TOOL, ESCALATE_INCIDENT_TOOL)
+            for call in response.tool_calls
+        )
+        text_only = not response.tool_calls and bool(response.content.strip())
+        if state.get("decision_retry_used") or not (ambiguous or text_only):
+            return _process_reasoning_response({**state, "messages": messages}, response)
+
+        # Do not replay an ambiguous turn with outstanding tool calls.
+        if text_only:
+            messages.append(_assistant_turn(response))
+        messages.append(
+            LLMMessage(
+                role="user",
+                content=(
+                    "Use exactly one submission or escalation tool now. "
+                    "Text alone does not submit a decision."
+                ),
+            )
+        )
+        response = recorder.complete(
+            state["run_id"],
+            provider,
+            build_rca_request(model, messages, read_tools, version=prompt_version),
+            partial_summary=state.get("plan_summary", "RCA retried its structured decision."),
+        )
+        return {
+            **_process_reasoning_response({**state, "messages": messages}, response),
+            "decision_retry_used": True,
+        }
 
     def verify_node(state: RCAState) -> dict[str, Any]:
         hypothesis = state.get("candidate_hypothesis")
@@ -423,6 +505,7 @@ class RCAAgent:
             return RCAContext(
                 incident=RCAIncident.model_validate(incident),
                 signals=_signals(session, incident_id),
+                reconciliations=_failed_reconciliations(session, incident_id),
             )
 
 
@@ -507,3 +590,34 @@ def _signals(session: Session, incident_id: UUID) -> tuple[RCASignal, ...]:
             )
         )
     )
+
+
+def _failed_reconciliations(session: Session, incident_id: UUID) -> tuple[RCAReconciliation, ...]:
+    rows = session.execute(
+        select(Dataset.node_id, QualityRule, func.min(PipelineRun.tick))
+        .select_from(CheckResult)
+        .join(Dataset, Dataset.id == CheckResult.dataset_id)
+        .join(QualityRule, QualityRule.id == CheckResult.rule_id)
+        .join(PipelineRun, PipelineRun.id == CheckResult.pipeline_run_id)
+        .where(
+            CheckResult.incident_id == incident_id,
+            CheckResult.status == "failed",
+            QualityRule.rule_type == "reconciliation",
+        )
+        .group_by(Dataset.node_id, QualityRule.id)
+        .order_by(Dataset.node_id, QualityRule.rule_key, QualityRule.version)
+    )
+    results: list[RCAReconciliation] = []
+    for dataset, rule, first_tick in rows:
+        left, right = rule.definition.get("left"), rule.definition.get("right")
+        if isinstance(left, str) and isinstance(right, str):
+            results.append(
+                RCAReconciliation(
+                    dataset=dataset,
+                    rule_key=rule.rule_key,
+                    first_failed_tick=first_tick,
+                    left_sql=left,
+                    right_sql=right,
+                )
+            )
+    return tuple(results)

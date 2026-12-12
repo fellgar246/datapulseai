@@ -25,6 +25,8 @@ from datapulse_agents.rca.prompts import (
     normalize_sql,
     parse_hypothesis_call,
 )
+from datapulse_agents.rca.reconciliation import reconciliation_diagnostic
+from datapulse_agents.rca.state import RCAReconciliation
 from datapulse_agents.tools import untrusted_tool_result
 from datapulse_agents.tools.changes import GetRecentChangesOutput
 from datapulse_agents.tools.models import (
@@ -272,7 +274,10 @@ def test_parse_hypothesis_call_attaches_observed_digest_when_omitted() -> None:
     assert parsed.evidence[0].result_digest == "abc123"
 
 
-def test_rca_graph_plan_act_hypothesize_verify_conclude_accepts_hypothesis() -> None:
+@pytest.mark.parametrize("text_before_submission", [False, True])
+def test_rca_graph_plan_act_hypothesize_verify_conclude_accepts_hypothesis(
+    text_before_submission: bool,
+) -> None:
     incident_id = new_id()
     run_id = new_id()
     sql = "SELECT count(*) AS null_amounts FROM raw.orders WHERE amount IS NULL"
@@ -284,6 +289,9 @@ def test_rca_graph_plan_act_hypothesize_verify_conclude_accepts_hypothesis() -> 
     incident = _incident(incident_id)
     fake_session = FakeSession(incident)
 
+    text_response = (
+        [_response(content='{"root_node":"raw.orders"}')] if text_before_submission else []
+    )
     provider = ScriptedProvider(
         [
             _response(
@@ -295,6 +303,7 @@ def test_rca_graph_plan_act_hypothesize_verify_conclude_accepts_hypothesis() -> 
                 ToolCall(id="tc_sql", name="run_sql_readonly", arguments={"query": sql}),
                 content="Checking upstream lineage and null amounts in raw.orders.",
             ),
+            *text_response,
             _response(
                 ToolCall(
                     id="tc_hyp",
@@ -355,6 +364,80 @@ def test_rca_graph_plan_act_hypothesize_verify_conclude_accepts_hypothesis() -> 
         for item in fake_session.added
     )
     assert recorder.finished[-1][1] == "succeeded"
+    if text_before_submission:
+        assert len(provider.requests) == 3
+        assert provider.requests[-1].messages[-2].content == [
+            {"type": "text", "text": '{"root_node":"raw.orders"}'}
+        ]
+        assert "Text alone does not submit a decision" in provider.requests[-1].messages[-1].content
+
+
+def test_rca_graph_records_reconciliation_as_reproducible_evidence() -> None:
+    incident_id = new_id()
+    check = RCAReconciliation(
+        dataset="marts.daily_revenue",
+        rule_key="daily_revenue_order_count_reconciles",
+        first_failed_tick=9,
+        left_sql="SELECT count(*) FROM staging.orders;",
+        right_sql="SELECT sum(order_count) FROM marts.order_totals",
+    )
+    diagnostic = reconciliation_diagnostic((check,))
+    assert diagnostic is not None
+    query = diagnostic.query
+    assert query.count(";") == 0
+    result = RunSqlOutput(
+        columns=("expected_order_count", "model_order_count"),
+        rows=((5, 100),),
+        truncated=False,
+        elapsed_ms=1.0,
+    )
+    tools = StubTools({query: result})
+    provider = ScriptedProvider(
+        [
+            _response(ToolCall(id="lineage", name="get_lineage", arguments={})),
+            _response(
+                ToolCall(
+                    id="decision",
+                    name=SUBMIT_HYPOTHESIS_TOOL,
+                    arguments={
+                        "root_node": "marts.order_totals",
+                        "category": "transform_logic",
+                        "explanation": "The count increases at the aggregation boundary.",
+                        "evidence": [
+                            {
+                                "kind": "query",
+                                "summary": "Five inputs versus 100 outputs",
+                                "query": query,
+                            },
+                            {"kind": "lineage", "summary": "Lineage", "tool_call_id": "lineage"},
+                        ],
+                        "confidence": 0.9,
+                    },
+                )
+            ),
+        ]
+    )
+    session = FakeSession(_incident(incident_id))
+    graph = build_rca_graph(
+        lambda: session,  # type: ignore[arg-type]
+        provider,
+        tools,  # type: ignore[arg-type]
+        FakeRecorder(),  # type: ignore[arg-type]
+        "test-reasoning",
+    )
+    context = _context(incident_id).model_copy(update={"reconciliations": (check,)})
+    outcome = graph.invoke({"incident_id": incident_id, "run_id": new_id(), "context": context})[
+        "result"
+    ]
+
+    assert outcome.outcome == "accepted"
+    assert tools.sql_calls == [query, query]
+    assert '"rows":[[5,100]]' in provider.requests[0].messages[1].content
+    assert SUBMIT_HYPOTHESIS_TOOL not in {tool.name for tool in provider.requests[0].tools}
+    assert {tool.name for tool in provider.requests[1].tools} == {
+        SUBMIT_HYPOTHESIS_TOOL,
+        ESCALATE_INCIDENT_TOOL,
+    }
 
 
 def test_rca_graph_escalates_when_evidence_fails_verification() -> None:

@@ -96,6 +96,8 @@ Run `datapulse incident investigate INCIDENT_ID --json` to triage and investigat
 
 The RCA graph starts from the candidate root. It replays SQL evidence against the guarded warehouse and matches other evidence to distinct tool outputs recorded during the investigation. Invalid model decisions and hypotheses with insufficient verified evidence escalate the incident. A successful hypothesis is recorded for the remediation workflow.
 
+For failed ShopFlow order amount and daily revenue reconciliations, RCA records a guarded comparison before planning. The comparison traces an amount across raw orders, staging, and captured payments, or checks the mart's count against its inputs. A hypothesis can cite the comparison as independently verified SQL evidence.
+
 ## SQL assistant
 
 `datapulse_agents.sql.SqlAgent` converts a natural-language question into a single read-only DuckDB `SELECT` query using `DATAPULSE_LLM_MODEL_REASONING`. It selects only the relevant `raw`, `staging`, and `marts` catalog tables by matching table names, descriptions, tags, and columns, then validates and executes the generated query through `AgentTools.run_sql_readonly` (guardrails and PII masking). If guardrails or warehouse execution reject the query, the agent feeds the rejection reason back to the model and retries once before returning `status="rejected"` with `rejection_reason`. All runs and steps are recorded via `AgentRecorder`.

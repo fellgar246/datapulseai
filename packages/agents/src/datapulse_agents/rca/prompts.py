@@ -88,13 +88,14 @@ def build_rca_request(
     read_tools: Sequence[ToolSpec],
     *,
     version: str = PROMPT_VERSION,
+    allow_decision: bool = True,
 ) -> LLMRequest:
     """Build a provider-neutral LLMRequest for one RCA reasoning turn."""
     return LLMRequest(
         model=model,
         system=load_prompt("system", version),
         messages=list(messages),
-        tools=rca_tool_specs(read_tools),
+        tools=rca_tool_specs(read_tools) if allow_decision else list(read_tools),
         max_tokens=2048,
     )
 

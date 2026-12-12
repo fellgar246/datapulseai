@@ -14,6 +14,7 @@ __all__ = [
     "RCAContext",
     "RCAIncident",
     "RCAOutcome",
+    "RCAReconciliation",
     "RCAResult",
     "RCASignal",
     "RCAState",
@@ -47,6 +48,18 @@ class RCASignal(BaseModel):
     value: float | None = None
 
 
+class RCAReconciliation(BaseModel):
+    """The expected and observed expressions of a failed reconciliation check."""
+
+    model_config = ConfigDict(frozen=True)
+
+    dataset: str
+    rule_key: str
+    first_failed_tick: int | None
+    left_sql: str
+    right_sql: str
+
+
 class RCAContext(BaseModel):
     """Initial structured context provided to the RCA planning step."""
 
@@ -54,6 +67,7 @@ class RCAContext(BaseModel):
 
     incident: RCAIncident
     signals: tuple[RCASignal, ...]
+    reconciliations: tuple[RCAReconciliation, ...] = Field(default=(), exclude=True)
 
 
 class RCAResult(BaseModel):
@@ -87,6 +101,8 @@ class RCAState(_RequiredRCAState, total=False):
     escalation_reason: str | None
     outcome: RCAOutcome
     plan_summary: str
+    decision_retry_used: bool
+    reconciliation_observed: bool
     result: RCAResult
 
 
