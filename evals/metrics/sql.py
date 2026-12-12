@@ -160,14 +160,18 @@ def evaluate_sql_golden(
         "window": 0,
     }
 
+    references: list[QueryResult] = []
     for item in questions:
-        category_totals[item.category] += 1
         try:
             ref_result = run_reference(item.reference_sql)
         except Exception as exc:
             raise ValueError(f"Reference query failed for {item.id}: {exc}") from exc
         if ref_result.truncated and not item.ordered:
             raise ValueError(f"Truncated reference result for {item.id} requires explicit ordering")
+        references.append(ref_result)
+
+    for item, ref_result in zip(questions, references, strict=True):
+        category_totals[item.category] += 1
         candidate = answer(item.question)
         matched = candidate.result is not None and results_match(
             ref_result, candidate.result, ordered=item.ordered

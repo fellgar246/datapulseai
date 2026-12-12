@@ -43,7 +43,7 @@ questions:
   - id: agg_07
     category: aggregation
     ordered: false
-    question: "How many active and inactive products are in staging.stg_products?"
+    question: "How many products are in staging.stg_products grouped by is_active (boolean)?"
     reference_sql: "SELECT is_active, count(*) AS product_count FROM staging.stg_products GROUP BY is_active"
 
   - id: agg_08
@@ -146,7 +146,7 @@ questions:
   - id: join_09
     category: join
     ordered: false
-    question: "How many customers have never placed an order?"
+    question: "How many customers have no order rows in staging.stg_orders?"
     reference_sql: "SELECT count(*) AS customers_without_orders FROM staging.stg_customers AS c LEFT JOIN staging.stg_orders AS o ON c.customer_id = o.customer_id WHERE o.order_id IS NULL"
 
   - id: join_10
@@ -163,9 +163,9 @@ questions:
 
   - id: join_12
     category: join
-    ordered: false
-    question: "What is the total placed order amount per customer city?"
-    reference_sql: "SELECT c.city, sum(o.amount) AS total_amount FROM staging.stg_orders AS o INNER JOIN staging.stg_customers AS c ON o.customer_id = c.customer_id WHERE o.status = 'placed' GROUP BY c.city"
+    ordered: true
+    question: "What is the total placed order amount per customer city? Sort by city ascending."
+    reference_sql: "SELECT c.city, sum(o.amount) AS total_amount FROM staging.stg_orders AS o INNER JOIN staging.stg_customers AS c ON o.customer_id = c.customer_id WHERE o.status = 'placed' GROUP BY c.city ORDER BY c.city ASC"
 
   - id: join_13
     category: join
@@ -177,132 +177,132 @@ questions:
   - id: date_01
     category: date_filter
     ordered: false
-    question: "What is the total revenue on or after 2026-01-02 in marts.daily_revenue?"
+    question: "What is the total revenue on or after 2026-01-02 (UTC) in marts.daily_revenue?"
     reference_sql: "SELECT sum(revenue) AS total_revenue FROM marts.daily_revenue WHERE date >= DATE '2026-01-02'"
 
   - id: date_02
     category: date_filter
     ordered: false
-    question: "How many orders were created on 2026-01-01 (UTC)?"
-    reference_sql: "SELECT count(*) AS order_count FROM staging.stg_orders WHERE cast(created_at AS date) = DATE '2026-01-01'"
+    question: "How many orders were created on UTC date 2026-01-01?"
+    reference_sql: "SELECT count(*) AS order_count FROM staging.stg_orders WHERE created_at >= TIMESTAMPTZ '2026-01-01 00:00:00+00' AND created_at < TIMESTAMPTZ '2026-01-02 00:00:00+00'"
 
   - id: date_03
     category: date_filter
     ordered: true
-    question: "What is the daily revenue trend by date in marts.daily_revenue?"
+    question: "Return total daily revenue (date and sum of revenue across all countries and currencies) from marts.daily_revenue ordered by date ascending."
     reference_sql: "SELECT date, sum(revenue) AS daily_revenue FROM marts.daily_revenue GROUP BY date ORDER BY date ASC"
 
   - id: date_04
     category: date_filter
     ordered: false
-    question: "How many orders were placed between 2026-01-01 and 2026-01-02 inclusive?"
-    reference_sql: "SELECT count(*) AS order_count FROM staging.stg_orders WHERE status = 'placed' AND cast(created_at AS date) BETWEEN DATE '2026-01-01' AND DATE '2026-01-02'"
+    question: "How many orders with status 'placed' were created on UTC dates 2026-01-01 through 2026-01-02 inclusive?"
+    reference_sql: "SELECT count(*) AS order_count FROM staging.stg_orders WHERE status = 'placed' AND created_at >= TIMESTAMPTZ '2026-01-01 00:00:00+00' AND created_at < TIMESTAMPTZ '2026-01-03 00:00:00+00'"
 
   - id: date_05
     category: date_filter
     ordered: false
-    question: "What is the total captured payment amount on or after 2026-01-02?"
-    reference_sql: "SELECT sum(amount) AS captured_amount FROM staging.stg_payments WHERE status = 'captured' AND cast(created_at AS date) >= DATE '2026-01-02'"
+    question: "What is the total captured payment amount created on or after 2026-01-02 00:00:00 UTC?"
+    reference_sql: "SELECT sum(amount) AS captured_amount FROM staging.stg_payments WHERE status = 'captured' AND created_at >= TIMESTAMPTZ '2026-01-02 00:00:00+00'"
 
   - id: date_06
     category: date_filter
     ordered: true
-    question: "How many orders were created per hour?"
+    question: "How many orders were created per hour, ordered by hour ascending?"
     reference_sql: "SELECT date_trunc('hour', created_at) AS order_hour, count(*) AS order_count FROM staging.stg_orders GROUP BY 1 ORDER BY 1 ASC"
 
   - id: date_07
     category: date_filter
     ordered: false
-    question: "What is the revenue per country for 2026-01-01 in marts.daily_revenue?"
+    question: "What is the total revenue per country for UTC date 2026-01-01 in marts.daily_revenue?"
     reference_sql: "SELECT country, sum(revenue) AS revenue FROM marts.daily_revenue WHERE date = DATE '2026-01-01' GROUP BY country"
 
   - id: date_08
     category: date_filter
     ordered: false
-    question: "How many customers signed up on or before 2026-01-01?"
-    reference_sql: "SELECT count(*) AS customer_count FROM staging.stg_customers WHERE cast(created_at AS date) <= DATE '2026-01-01'"
+    question: "How many customers signed up on or before UTC date 2026-01-01?"
+    reference_sql: "SELECT count(*) AS customer_count FROM staging.stg_customers WHERE created_at < TIMESTAMPTZ '2026-01-02 00:00:00+00'"
 
   - id: date_09
     category: date_filter
     ordered: true
-    question: "What is the daily count of failed payments ordered by date?"
-    reference_sql: "SELECT cast(created_at AS date) AS payment_date, count(*) AS failed_count FROM staging.stg_payments WHERE status = 'failed' GROUP BY 1 ORDER BY 1 ASC"
+    question: "What is the daily count of failed payments by UTC date, ordered by UTC date ascending?"
+    reference_sql: "SELECT cast(created_at AT TIME ZONE 'UTC' AS date) AS payment_date, count(*) AS failed_count FROM staging.stg_payments WHERE status = 'failed' GROUP BY 1 ORDER BY 1 ASC"
 
   - id: date_10
     category: date_filter
     ordered: false
-    question: "What is the average placed order amount on 2026-01-02?"
-    reference_sql: "SELECT avg(amount) AS avg_amount FROM staging.stg_orders WHERE status = 'placed' AND cast(created_at AS date) = DATE '2026-01-02'"
+    question: "What is the average amount of orders with status 'placed' created on UTC date 2026-01-02?"
+    reference_sql: "SELECT avg(amount) AS avg_amount FROM staging.stg_orders WHERE status = 'placed' AND created_at >= TIMESTAMPTZ '2026-01-02 00:00:00+00' AND created_at < TIMESTAMPTZ '2026-01-03 00:00:00+00'"
 
   - id: date_11
     category: date_filter
     ordered: true
-    question: "Which dates had total revenue above 100 in marts.daily_revenue?"
+    question: "Which UTC dates in marts.daily_revenue had total daily revenue (summed across all countries and currencies) greater than 100? Return date and total_revenue ordered by date ascending."
     reference_sql: "SELECT date, sum(revenue) AS total_revenue FROM marts.daily_revenue GROUP BY date HAVING sum(revenue) > 100 ORDER BY date ASC"
 
   # --- Windows (11) ---
   - id: win_01
     category: window
     ordered: true
-    question: "Compute the cumulative daily revenue over time in marts.daily_revenue."
+    question: "Aggregate marts.daily_revenue to one row per date and return date, daily_rev, and cumulative_revenue ordered by date ascending."
     reference_sql: "WITH daily AS (SELECT date, sum(revenue) AS daily_rev FROM marts.daily_revenue GROUP BY date) SELECT date, daily_rev, sum(daily_rev) OVER (ORDER BY date) AS cumulative_revenue FROM daily ORDER BY date ASC"
 
   - id: win_02
     category: window
     ordered: true
-    question: "Rank countries by total revenue in marts.daily_revenue."
+    question: "Rank countries by total revenue in marts.daily_revenue using RANK(). Return country, total_revenue, and revenue_rank ordered by revenue_rank ascending, country ascending."
     reference_sql: "WITH by_country AS (SELECT country, sum(revenue) AS total_revenue FROM marts.daily_revenue GROUP BY country) SELECT country, total_revenue, rank() OVER (ORDER BY total_revenue DESC) AS revenue_rank FROM by_country ORDER BY revenue_rank ASC, country ASC"
 
   - id: win_03
     category: window
     ordered: true
-    question: "For each date, show daily revenue and the previous day's revenue."
+    question: "Aggregate marts.daily_revenue to one row per date and return date, daily_rev, and prev_day_rev (previous day's total revenue) ordered by date ascending."
     reference_sql: "WITH daily AS (SELECT date, sum(revenue) AS daily_rev FROM marts.daily_revenue GROUP BY date) SELECT date, daily_rev, lag(daily_rev) OVER (ORDER BY date) AS prev_day_rev FROM daily ORDER BY date ASC"
 
   - id: win_04
     category: window
     ordered: true
-    question: "Compute day-over-day revenue change across dates in marts.daily_revenue."
+    question: "Aggregate marts.daily_revenue to one row per date and return only date and day-over-day revenue change (daily_rev minus previous day's daily_rev) ordered by date ascending."
     reference_sql: "WITH daily AS (SELECT date, sum(revenue) AS daily_rev FROM marts.daily_revenue GROUP BY date) SELECT date, daily_rev - lag(daily_rev) OVER (ORDER BY date) AS rev_change FROM daily ORDER BY date ASC"
 
   - id: win_05
     category: window
     ordered: true
-    question: "Rank customers within each currency by lifetime value."
-    reference_sql: "SELECT customer_id, currency, lifetime_value, dense_rank() OVER (PARTITION BY currency ORDER BY lifetime_value DESC) AS ltv_rank FROM marts.customer_ltv ORDER BY currency ASC, ltv_rank ASC, customer_id ASC"
+    question: "Rank rows in marts.customer_ltv within each currency by lifetime_value descending using DENSE_RANK(). Return only customer_id, currency, lifetime_value, and ltv_rank ordered by currency ascending, ltv_rank ascending, customer_id ascending, limited to 50 rows."
+    reference_sql: "SELECT customer_id, currency, lifetime_value, dense_rank() OVER (PARTITION BY currency ORDER BY lifetime_value DESC) AS ltv_rank FROM marts.customer_ltv ORDER BY currency ASC, ltv_rank ASC, customer_id ASC LIMIT 50"
 
   - id: win_06
     category: window
     ordered: true
-    question: "Find the highest-revenue product per currency in marts.product_performance."
+    question: "Find the single highest-revenue product per currency in marts.product_performance (breaking ties by product_id ascending). Return product_id, currency, and revenue ordered by currency ascending."
     reference_sql: "WITH ranked AS (SELECT product_id, currency, revenue, row_number() OVER (PARTITION BY currency ORDER BY revenue DESC, product_id ASC) AS rn FROM marts.product_performance) SELECT product_id, currency, revenue FROM ranked WHERE rn = 1 ORDER BY currency ASC"
 
   - id: win_07
     category: window
     ordered: true
-    question: "Show each country's share of total revenue in marts.daily_revenue."
+    question: "Aggregate marts.daily_revenue by country and return only country and revenue_share (country total revenue divided by overall total revenue), ordered by country ascending."
     reference_sql: "WITH by_country AS (SELECT country, sum(revenue) AS total_revenue FROM marts.daily_revenue GROUP BY country) SELECT country, total_revenue / sum(total_revenue) OVER () AS revenue_share FROM by_country ORDER BY country ASC"
 
   - id: win_08
     category: window
     ordered: true
-    question: "Compute a 2-day rolling average of daily revenue in marts.daily_revenue."
+    question: "Aggregate marts.daily_revenue to one row per date and return only date and the 2-day rolling average of daily revenue (current and 1 preceding day) ordered by date ascending."
     reference_sql: "WITH daily AS (SELECT date, sum(revenue) AS daily_rev FROM marts.daily_revenue GROUP BY date) SELECT date, avg(daily_rev) OVER (ORDER BY date ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) AS rolling_avg_2d FROM daily ORDER BY date ASC"
 
   - id: win_09
     category: window
     ordered: true
-    question: "Number each customer's orders chronologically by created_at."
-    reference_sql: "SELECT customer_id, order_id, row_number() OVER (PARTITION BY customer_id ORDER BY created_at ASC, order_id ASC) AS order_seq FROM staging.stg_orders ORDER BY customer_id ASC, order_seq ASC"
+    question: "Number each customer's orders in staging.stg_orders chronologically by created_at ascending, order_id ascending using ROW_NUMBER(). Return only customer_id, order_id, and order_seq ordered by customer_id ascending, order_seq ascending, limited to 50 rows."
+    reference_sql: "SELECT customer_id, order_id, row_number() OVER (PARTITION BY customer_id ORDER BY created_at ASC, order_id ASC) AS order_seq FROM staging.stg_orders ORDER BY customer_id ASC, order_seq ASC LIMIT 50"
 
   - id: win_10
     category: window
     ordered: true
-    question: "Compute each product's cumulative units sold within its category ordered by product_id."
-    reference_sql: "WITH prod AS (SELECT p.category, p.product_id, sum(pp.units_sold) AS units FROM marts.product_performance AS pp INNER JOIN staging.stg_products AS p ON pp.product_id = p.product_id GROUP BY p.category, p.product_id) SELECT category, product_id, sum(units) OVER (PARTITION BY category ORDER BY product_id) AS cumulative_units FROM prod ORDER BY category ASC, product_id ASC"
+    question: "Using marts.product_performance joined with staging.stg_products, sum units_sold per (category, product_id) and return only category, product_id, and cumulative_units (running sum within category ordered by product_id ascending), ordered by category ascending, product_id ascending, limited to 50 rows."
+    reference_sql: "WITH prod AS (SELECT p.category, p.product_id, sum(pp.units_sold) AS units FROM marts.product_performance AS pp INNER JOIN staging.stg_products AS p ON pp.product_id = p.product_id GROUP BY p.category, p.product_id) SELECT category, product_id, sum(units) OVER (PARTITION BY category ORDER BY product_id) AS cumulative_units FROM prod ORDER BY category ASC, product_id ASC LIMIT 50"
 
   - id: win_11
     category: window
     ordered: true
-    question: "Show each placed order's amount alongside the average amount for its country."
-    reference_sql: "SELECT order_id, country, amount, avg(amount) OVER (PARTITION BY country) AS country_avg_amount FROM staging.stg_orders WHERE status = 'placed' ORDER BY order_id ASC"
+    question: "For placed orders in staging.stg_orders, return only order_id, country, amount, and country_avg_amount (average amount partitioned by country) ordered by order_id ascending, limited to 50 rows."
+    reference_sql: "SELECT order_id, country, amount, avg(amount) OVER (PARTITION BY country) AS country_avg_amount FROM staging.stg_orders WHERE status = 'placed' ORDER BY order_id ASC LIMIT 50"

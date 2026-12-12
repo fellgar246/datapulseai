@@ -56,6 +56,8 @@ class RcaTrial:
     latency_s: float | None
     faithfulness: FaithfulnessScore | None = None
     error: str | None = None
+    incident_id: str | None = None
+    agent_run_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -72,6 +74,8 @@ class RcaTrialEvaluation:
     predicted_root: str | None
     predicted_category: str | None
     error: str | None
+    incident_id: str | None = None
+    agent_run_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -153,8 +157,13 @@ def evaluate_rca_trials(
     limits = thresholds or RcaThresholds()
     scored: list[RcaTrialEvaluation] = []
     grouped: dict[str, list[RcaTrialEvaluation]] = defaultdict(list)
+    seen_runs: set[str] = set()
 
     for trial in trials:
+        if trial.agent_run_id is not None:
+            if trial.agent_run_id in seen_runs:
+                raise ValueError(f"duplicate agent_run_id across RCA cases: {trial.agent_run_id}")
+            seen_runs.add(trial.agent_run_id)
         hyp = trial.hypothesis
         gt = trial.ground_truth
         top1 = hyp is not None and hyp.root_node == gt.root_node and hyp.category == gt.category
@@ -179,6 +188,8 @@ def evaluate_rca_trials(
             predicted_root=hyp.root_node if hyp is not None else None,
             predicted_category=hyp.category if hyp is not None else None,
             error=trial.error,
+            incident_id=trial.incident_id,
+            agent_run_id=trial.agent_run_id,
         )
         scored.append(ev)
         grouped[trial.scenario_id].append(ev)

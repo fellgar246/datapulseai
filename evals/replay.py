@@ -1,20 +1,29 @@
 """Run the production ShopFlow job against an isolated simulator replay."""
 
+import json
 import os
 import subprocess
 from collections.abc import Generator, Sequence
 from contextlib import contextmanager, redirect_stderr, redirect_stdout
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import datetime
 from pathlib import Path
 from secrets import token_urlsafe
-from shutil import copytree, ignore_patterns
+from shutil import copy2, copytree, ignore_patterns, rmtree
 from tempfile import TemporaryDirectory
 from time import monotonic, sleep
+from typing import Any
 
 from alembic import command
 from dagster_dbt import DbtCliResource
-from evals.metrics.detection import Check, SeedResult, Signal, score_seed
+from evals.metrics.detection import (
+    Check,
+    IncidentAttribution,
+    SeedResult,
+    Signal,
+    Trial,
+    score_seed,
+)
 from fastapi.testclient import TestClient
 from sqlalchemy import URL, Engine, func, select, text
 from sqlalchemy.exc import OperationalError
@@ -60,7 +69,7 @@ class ReplayWorkspace:
 
 
 @contextmanager
-def _database() -> Generator[Database]:
+def _database() -> Generator[tuple[Database, str]]:
     passwords = {
         f"datapulse_{role}": token_urlsafe(18)
         for role in ("api", "agent", "executor", "pipeline", "simulator")
@@ -84,6 +93,8 @@ def _database() -> Generator[Database]:
             "--detach",
             "--publish",
             "127.0.0.1::5432",
+            "--tmpfs",
+            "/var/lib/postgresql/data:rw,size=256m",
             "--volume",
             f"{init}:/docker-entrypoint-initdb.d/10-init.sql:ro",
             *env_flags,
@@ -93,7 +104,18 @@ def _database() -> Generator[Database]:
         text=True,
     ).strip()
     try:
-        binding = subprocess.check_output(["docker", "port", container, "5432/tcp"], text=True)
+        port_deadline = monotonic() + 15
+        while True:
+            try:
+                binding = subprocess.check_output(
+                    ["docker", "port", container, "5432/tcp"], text=True
+                )
+                if binding.strip():
+                    break
+            except subprocess.CalledProcessError:
+                if monotonic() >= port_deadline:
+                    raise
+            sleep(0.25)
         host, port = binding.strip().rsplit(":", 1)
         url = URL.create(
             "postgresql+psycopg",
@@ -121,7 +143,7 @@ def _database() -> Generator[Database]:
         finally:
             engine.dispose()
         command.upgrade(database.alembic_config(), "head")
-        yield database
+        yield database, container
     finally:
         subprocess.run(["docker", "stop", container], stdout=subprocess.DEVNULL, check=True)
 
@@ -132,15 +154,143 @@ def replay(seed: int, scenarios: Sequence[Scenario], ticks: int) -> Replay:
         return workspace.result
 
 
+def _dump_replay_cache(
+    entry_dir: Path, container: str, warehouse_path: Path, result: Replay
+) -> None:
+    entry_dir.parent.mkdir(parents=True, exist_ok=True)
+    staging = entry_dir.parent / f".{entry_dir.name}.{token_urlsafe(6)}.tmp"
+    staging.mkdir(parents=True, exist_ok=True)
+    try:
+        dump = subprocess.check_output(
+            [
+                "docker",
+                "exec",
+                container,
+                "pg_dump",
+                "--schema=public",
+                "--data-only",
+                "--disable-triggers",
+                "--exclude-table=public.alembic_version",
+                "-U",
+                "datapulse_admin",
+                "-d",
+                "datapulse",
+            ],
+            text=True,
+        )
+        (staging / "postgres.sql").write_text(dump, encoding="utf-8")
+        copy2(warehouse_path, staging / "warehouse.duckdb")
+        (staging / "replay.json").write_text(
+            json.dumps(asdict(result), indent=2) + "\n", encoding="utf-8"
+        )
+        try:
+            staging.rename(entry_dir)
+        except OSError:
+            if not (entry_dir / "replay.json").exists():
+                raise
+            rmtree(staging, ignore_errors=True)
+    except Exception:
+        rmtree(staging, ignore_errors=True)
+        raise
+
+
+def _load_replay_json(path: Path) -> Replay:
+    raw: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))
+    det = raw["detections"]
+    trials = [
+        Trial(
+            seed=item["seed"],
+            scenario=item["scenario"],
+            first_fault_tick=item["first_fault_tick"],
+            last_fault_tick=item["last_fault_tick"],
+            deadline_ticks=item["deadline_ticks"],
+            detection=Signal(**item["detection"]) if item["detection"] is not None else None,
+            incidents=tuple(
+                IncidentAttribution(
+                    incident_id=inc["incident_id"],
+                    candidate_root=inc["candidate_root"],
+                    datasets=tuple(inc["datasets"]),
+                )
+                for inc in item["incidents"]
+            ),
+        )
+        for item in det["trials"]
+    ]
+    false_positives = [Check(**fp) for fp in det["false_positives"]]
+    return Replay(
+        seed=raw["seed"],
+        ticks=raw["ticks"],
+        detections=SeedResult(
+            trials=trials,
+            checks=det["checks"],
+            check_errors=det["check_errors"],
+            false_positives=false_positives,
+        ),
+        pipeline_runs=raw["pipeline_runs"],
+        incidents=raw["incidents"],
+        incident_events=raw["incident_events"],
+    )
+
+
+def _restore_replay_cache(entry_dir: Path, container: str, warehouse_path: Path) -> Replay:
+    truncate_sql = (
+        b"DO $$ DECLARE r RECORD; BEGIN "
+        b"FOR r IN SELECT tablename FROM pg_tables "
+        b"WHERE schemaname = 'public' AND tablename <> 'alembic_version' LOOP "
+        b"EXECUTE 'TRUNCATE TABLE public.' || quote_ident(r.tablename) "
+        b"|| ' RESTART IDENTITY CASCADE'; "
+        b"END LOOP; END $$;\n"
+    )
+    sql_bytes = truncate_sql + (entry_dir / "postgres.sql").read_bytes()
+    subprocess.run(
+        [
+            "docker",
+            "exec",
+            "-i",
+            container,
+            "psql",
+            "-v",
+            "ON_ERROR_STOP=1",
+            "-U",
+            "datapulse_admin",
+            "-d",
+            "datapulse",
+        ],
+        input=sql_bytes,
+        stdout=subprocess.DEVNULL,
+        check=True,
+    )
+    copy2(entry_dir / "warehouse.duckdb", warehouse_path)
+    return _load_replay_json(entry_dir / "replay.json")
+
+
 @contextmanager
 def replay_workspace(
-    seed: int, scenarios: Sequence[Scenario], ticks: int, *, start: datetime | None = None
+    seed: int,
+    scenarios: Sequence[Scenario],
+    ticks: int,
+    *,
+    start: datetime | None = None,
+    cache_dir: Path | None = None,
 ) -> Generator[ReplayWorkspace]:
     """Expose the isolated pipeline's metadata and warehouse until scoring finishes."""
-    with TemporaryDirectory(prefix=f"datapulse-eval-{seed}-") as temp, _database() as database:
+    cache_entry = (
+        cache_dir / f"seed-{seed}-{scenarios[0].id}-t{ticks}"
+        if cache_dir is not None and len(scenarios) == 1 and start is None
+        else None
+    )
+    with (
+        TemporaryDirectory(prefix=f"datapulse-eval-{seed}-") as temp,
+        _database() as (database, container),
+    ):
         workspace = Path(temp)
-        project = workspace / "dbt"
         warehouse_path = workspace / "warehouse.duckdb"
+        if cache_entry is not None and (cache_entry / "replay.json").exists():
+            result = _restore_replay_cache(cache_entry, container, warehouse_path)
+            yield ReplayWorkspace(database, warehouse_path, result)
+            return
+
+        project = workspace / "dbt"
         copytree(DBT_DIR, project, ignore=ignore_patterns("target", "logs"))
         settings = SimulatorSettings(
             _env_file=None,  # pyright: ignore[reportCallIssue]
@@ -169,6 +319,8 @@ def replay_workspace(
         try:
             _run_ticks(settings, pipeline, sources, scenarios, ticks, workspace / "dagster.log")
             result = _read_results(pipeline, seed, scenarios, ticks, settings.state_path)
+            if cache_entry is not None:
+                _dump_replay_cache(cache_entry, container, warehouse_path, result)
             yield ReplayWorkspace(database, warehouse_path, result)
         finally:
             for key, value in previous.items():

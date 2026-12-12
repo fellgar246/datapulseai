@@ -30,6 +30,10 @@ Set `ANTHROPIC_API_KEY` for the `live` and `record` modes. `DATAPULSE_LLM_CASSET
 
 The Claude adapter uses the Messages API and standard service tier. It exposes text and client tool calls and keeps the full assistant turn in `LLMResponse.assistant_message`. Append that turn unchanged before the user message containing the `tool_result` blocks. The configured Claude 5.5 models use adaptive thinking defaults and omit `temperature`. [Messages API](https://platform.claude.com/docs/en/api/http/messages/create) · [Tool continuations](https://platform.claude.com/docs/en/build-with-claude/thinking-tool-workflows)
 
+### OpenAI provider
+
+Set `DATAPULSE_LLM_PROVIDER=openai` to route live or recorded completions through the OpenAI Responses API (`store=false`, with `include=["reasoning.encrypted_content"]` for reasoning models so multi-turn tool calls preserve reasoning continuity). Configure `OPENAI_API_KEY` for `live` or `record` mode. Choose models available to your OpenAI project for `DATAPULSE_LLM_MODEL_FAST` and `DATAPULSE_LLM_MODEL_REASONING`. For example, the bundled prices include `gpt-5.4-mini`. Claude (`DATAPULSE_LLM_PROVIDER=anthropic`) remains the default. Cached input tokens reported by OpenAI are counted once and billed at the model's `cache_read` rate in `prices.toml`. Models without configured rates raise `ConfigurationError`.
+
 ## Cost configuration
 
 `LLMUsage.input_tokens` includes uncached tokens, cache reads and cache writes. `cost_usd` uses the separate rates for uncached input, output, cache reads and the two cache write lifetimes. Models with long-context pricing select the rate band using the full input token count. Replay returns the usage and cost captured when the cassette was recorded. [Claude API pricing](https://platform.claude.com/docs/en/about-claude/pricing)

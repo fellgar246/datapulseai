@@ -31,7 +31,7 @@ make eval EVAL=detection EVAL_ARGS='--scenario late_payments --seeds 42 --worker
 
 ## Agent benchmarks
 
-Run the benchmarks with Docker and an authorized Anthropic credential in your local environment or `.env`. The benchmark uses the configured reasoning model and agent budgets. `live` sends the synthetic benchmark prompts to the provider. `record` also saves responses to the configured cassette directory. A replay or scripted-provider test cannot measure live model accuracy, latency, or cost.
+Run the benchmarks with Docker and an authorized credential for `DATAPULSE_LLM_PROVIDER` in your local environment or `.env`. Set `OPENAI_API_KEY` for `openai`, or `ANTHROPIC_API_KEY` for `anthropic`. The benchmark uses the configured reasoning model and agent budgets. `live` sends the synthetic benchmark prompts to the provider. `record` also saves responses to the configured cassette directory. A replay or scripted-provider test cannot measure live model accuracy, latency, or cost.
 
 ```bash
 DATAPULSE_LLM_MODE=live make eval EVAL=sql

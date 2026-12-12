@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Annotated, Literal, cast
 
 import yaml
-from evals.agent_benchmarks import benchmark_rca_seed, benchmark_sql
+from evals.agent_benchmarks import benchmark_rca_case, benchmark_sql
 from evals.metrics.detection import DetectionMetrics, aggregate
 from evals.metrics.rca import RcaThresholds, evaluate_rca_trials
 from evals.replay import ROOT, SCENARIOS_DIR, Replay, replay
@@ -157,6 +157,7 @@ def _agent_evaluation(
     workers: int,
     reports_dir: Path,
     raw_limits: dict[str, float],
+    replay_cache: Path | None = None,
 ) -> int:
     settings = load_settings()
     if settings.llm_mode == "replay":
@@ -193,19 +194,33 @@ def _agent_evaluation(
         rca_limits = RcaThresholds.model_validate(
             raw_limits | {"max_mean_cost_usd": settings.agent_max_cost_usd}
         )
-        with ProcessPoolExecutor(max_workers=min(workers, len(seeds))) as pool:
+        cases = [(seed, scenario) for seed in seeds for scenario in scenarios]
+        with ProcessPoolExecutor(max_workers=min(workers, len(cases))) as pool:
             futures = [
-                pool.submit(benchmark_rca_seed, seed, scenarios, ticks, settings) for seed in seeds
+                pool.submit(
+                    benchmark_rca_case,
+                    seed,
+                    scenario,
+                    ticks,
+                    settings,
+                    cache_dir=replay_cache,
+                )
+                for seed, scenario in cases
             ]
-            trials = [trial for future in futures for trial in future.result()]
+            trials = [future.result() for future in futures]
         rca_report = evaluate_rca_trials(trials, thresholds=rca_limits)
         report_text = rca_report.markdown()
         payload = metadata | asdict(rca_report) | {"thresholds": rca_limits.model_dump()}
 
     reports_dir.mkdir(parents=True, exist_ok=True)
     prefix = f"{metadata['date']}-{sha}-{evaluation}"
-    markdown = reports_dir / f"{prefix}.md"
-    structured = reports_dir / f"{prefix}.json"
+    stem = prefix
+    suffix = 2
+    while (reports_dir / f"{stem}.md").exists() or (reports_dir / f"{stem}.json").exists():
+        stem = f"{prefix}-{suffix}"
+        suffix += 1
+    markdown = reports_dir / f"{stem}.md"
+    structured = reports_dir / f"{stem}.json"
     report_text += (
         f"\nCommit `{sha}`{' with local changes' if dirty else ''}. "
         f"Model `{settings.llm_model_reasoning}` in `{settings.llm_mode}` mode.\n"
@@ -225,6 +240,7 @@ def main() -> int:
     parser.add_argument("--ticks", type=int, default=48)
     parser.add_argument("--workers", type=int, default=3)
     parser.add_argument("--reports-dir", type=Path, default=ROOT / "evals" / "reports")
+    parser.add_argument("--replay-cache", type=Path, default=None)
     args = parser.parse_args()
 
     default_seeds = DEFAULT_SEEDS[:1] if args.eval == "sql" else DEFAULT_SEEDS
@@ -261,7 +277,14 @@ def main() -> int:
     if args.eval != "detection":
         try:
             return _agent_evaluation(
-                args.eval, seeds, scenarios, args.ticks, args.workers, args.reports_dir, raw_limits
+                args.eval,
+                seeds,
+                scenarios,
+                args.ticks,
+                args.workers,
+                args.reports_dir,
+                raw_limits,
+                replay_cache=args.replay_cache,
             )
         except (DataPulseError, ValueError) as exc:
             parser.exit(2, f"Agent evaluation could not complete: {exc}\n")

@@ -47,7 +47,7 @@ ENV_PREFIX = "DATAPULSE_"
 
 Environment = Literal["local", "ci", "aws"]
 WarehouseKind = Literal["duckdb", "athena"]
-LLMProviderName = Literal["anthropic", "bedrock", "cassette"]
+LLMProviderName = Literal["anthropic", "openai", "bedrock", "cassette"]
 LLMMode = Literal["live", "record", "replay"]
 EmbeddingsProviderName = Literal["local", "bedrock", "hash"]
 
@@ -171,6 +171,9 @@ class Settings(ShopFlowSettings, EventSettings, OpenLineageSettings):
     anthropic_api_key: SecretStr | None = Field(
         default=None, validation_alias=AliasChoices("ANTHROPIC_API_KEY")
     )
+    openai_api_key: SecretStr | None = Field(
+        default=None, validation_alias=AliasChoices("OPENAI_API_KEY")
+    )
 
     # Budgets applied to every agent investigation.
     agent_max_steps: PositiveInt = 20
@@ -189,10 +192,15 @@ class Settings(ShopFlowSettings, EventSettings, OpenLineageSettings):
 
     @model_validator(mode="after")
     def _require_api_key_for_live_calls(self) -> Self:
-        needs_key = self.llm_provider == "anthropic" and self.llm_mode in ("live", "record")
-        if needs_key and self.anthropic_api_key is None:
+        if self.llm_mode not in ("live", "record"):
+            return self
+        if self.llm_provider == "anthropic" and self.anthropic_api_key is None:
             raise ValueError(
                 f"ANTHROPIC_API_KEY is required when {ENV_PREFIX}LLM_MODE is {self.llm_mode!r}"
+            )
+        if self.llm_provider == "openai" and self.openai_api_key is None:
+            raise ValueError(
+                f"OPENAI_API_KEY is required when {ENV_PREFIX}LLM_MODE is {self.llm_mode!r}"
             )
         return self
 
