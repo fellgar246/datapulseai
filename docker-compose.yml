@@ -203,6 +203,61 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.114.0
+    profiles: [full]
+    command: ["--config=/etc/otelcol/collector.yaml"]
+    volumes:
+      - ./infra/otel/collector.yaml:/etc/otelcol/collector.yaml:ro
+    ports:
+      - "127.0.0.1:4317:4317"
+      - "127.0.0.1:4318:4318"
+      - "127.0.0.1:8889:8889"
+    restart: unless-stopped
+
+  prometheus:
+    image: prom/prometheus:v2.55.1
+    profiles: [full]
+    volumes:
+      - ./infra/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    ports:
+      - "127.0.0.1:${DATAPULSE_PROMETHEUS_PORT:-9090}:9090"
+    depends_on:
+      - api
+      - otel-collector
+    restart: unless-stopped
+
+  grafana:
+    image: grafana/grafana:11.3.1
+    profiles: [full]
+    environment:
+      GF_SECURITY_ADMIN_USER: ${DATAPULSE_GRAFANA_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${DATAPULSE_GRAFANA_PASSWORD:-admin}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    volumes:
+      - ./infra/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./infra/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    ports:
+      - "127.0.0.1:${DATAPULSE_GRAFANA_PORT:-3002}:3000"
+    depends_on:
+      - prometheus
+    restart: unless-stopped
+
+  langfuse:
+    image: langfuse/langfuse:2
+    profiles: [full]
+    environment:
+      DATABASE_URL: postgresql://datapulse_admin:${DATAPULSE_POSTGRES_PASSWORD:?set DATAPULSE_POSTGRES_PASSWORD in .env}@postgres:5432/datapulse
+      NEXTAUTH_SECRET: ${DATAPULSE_JWT_SECRET:?set DATAPULSE_JWT_SECRET in .env}
+      SALT: ${DATAPULSE_LANGFUSE_SALT:-datapulse-local-salt}
+      NEXTAUTH_URL: http://127.0.0.1:${DATAPULSE_LANGFUSE_PORT:-3003}
+    ports:
+      - "127.0.0.1:${DATAPULSE_LANGFUSE_PORT:-3003}:3000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+
   migrate:
     <<: *dagster-image
     profiles: [tools]

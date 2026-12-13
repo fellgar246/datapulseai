@@ -1,0 +1,47 @@
+{
+  "uid": "datapulse-agents-and-cost",
+  "title": "Agents & cost",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "15s",
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Agent runs by outcome",
+      "gridPos": { "h": 6, "w": 8, "x": 0, "y": 0 },
+      "targets": [{ "expr": "sum by (agent, outcome) (datapulse_agent_runs_total)", "refId": "A" }]
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Total LLM cost (USD)",
+      "gridPos": { "h": 6, "w": 8, "x": 8, "y": 0 },
+      "targets": [{ "expr": "sum by (agent, model) (datapulse_agent_cost_usd_total)", "refId": "A" }]
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "SQL guardrail violations",
+      "gridPos": { "h": 6, "w": 8, "x": 16, "y": 0 },
+      "targets": [{ "expr": "sum by (rule) (datapulse_guardrail_violations_total)", "refId": "A" }]
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "Agent token consumption",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 6 },
+      "targets": [{ "expr": "sum by (agent, model, direction) (datapulse_agent_tokens_total)", "refId": "A" }]
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Agent run latency p95 (s) & API HTTP latency p95 (s)",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 6 },
+      "targets": [
+        { "expr": "histogram_quantile(0.95, sum by (le, agent) (rate(datapulse_agent_run_seconds_bucket[15m])))", "refId": "A" },
+        { "expr": "histogram_quantile(0.95, sum by (le, route) (rate(datapulse_http_request_seconds_bucket[15m])))", "refId": "B" }
+      ]
+    }
+  ]
+}

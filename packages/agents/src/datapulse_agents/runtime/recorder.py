@@ -31,6 +31,7 @@ from datapulse_core.interfaces import (
     LLMUsage,
     ToolCall,
 )
+from datapulse_core.tracing import start_span
 
 type AgentName = Literal["triage", "rca", "sql", "remediation", "rule_suggestion"]
 type StepType = Literal["reason", "tool", "hypothesis", "error"]
@@ -101,9 +102,18 @@ class AgentRecorder:
         *,
         partial_summary: str | None = None,
     ) -> LLMResponse:
-        with self.step(
-            run_id, "reason", request.model_dump(mode="json"), partial_summary=partial_summary
-        ) as recorded:
+        with (
+            start_span(
+                "agent.step.reason",
+                attributes={"agent_run_id": str(run_id), "model": request.model},
+            ),
+            self.step(
+                run_id,
+                "reason",
+                request.model_dump(mode="json"),
+                partial_summary=partial_summary,
+            ) as recorded,
+        ):
             response = provider.complete(request)
             recorded.usage = response.usage
             recorded.cost_usd = Decimal(str(response.cost_usd))
@@ -118,13 +128,19 @@ class AgentRecorder:
         *,
         partial_summary: str | None = None,
     ) -> LLMMessage:
-        with self.step(
-            run_id,
-            "tool",
-            call.model_dump(mode="json"),
-            name=call.name,
-            partial_summary=partial_summary,
-        ) as recorded:
+        with (
+            start_span(
+                f"agent.tool.{call.name}",
+                attributes={"agent_run_id": str(run_id), "tool": call.name},
+            ),
+            self.step(
+                run_id,
+                "tool",
+                call.model_dump(mode="json"),
+                name=call.name,
+                partial_summary=partial_summary,
+            ) as recorded,
+        ):
             result = tools.invoke(call)
             recorded.output = {"result": result.model_dump(mode="json")}
             message = untrusted_tool_result(call.id, result)

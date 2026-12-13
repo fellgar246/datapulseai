@@ -1,0 +1,32 @@
+name: Eval Nightly (Live LLM)
+
+on:
+  schedule:
+    - cron: "0 5 * * *"
+  workflow_dispatch:
+
+jobs:
+  eval-live:
+    runs-on: ubuntu-latest
+    if: ${{ secrets.OPENAI_API_KEY != '' || secrets.ANTHROPIC_API_KEY != '' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - name: Sync dependencies
+        run: uv sync --frozen
+      - name: Run live SQL and RCA benchmarks
+        env:
+          DATAPULSE_LLM_MODE: live
+          DATAPULSE_LLM_PROVIDER: ${{ secrets.OPENAI_API_KEY != '' && 'openai' || 'anthropic' }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: |
+          uv run --frozen python -m evals.runner --eval sql
+          uv run --frozen python -m evals.runner --eval rag
+      - name: Publish evaluation report artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nightly-eval-reports
+          path: evals/reports/
+          retention-days: 30

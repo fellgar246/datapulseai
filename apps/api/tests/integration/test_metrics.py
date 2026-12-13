@@ -23,13 +23,13 @@ from datapulse_core.testing.postgres import Database
 pytestmark = pytest.mark.integration
 
 
-def _scrape(client: TestClient) -> tuple[set[str], dict[str, int]]:
+def _scrape(client: TestClient) -> tuple[set[str], dict[str, float]]:
     response = client.get("/metrics")
     assert response.status_code == 200, response.text
     assert response.headers["content-type"] == "text/plain; version=0.0.4; charset=utf-8"
     assert response.text.endswith("\n")
     declarations: set[str] = set()
-    samples: dict[str, int] = {}
+    samples: dict[str, float] = {}
     for line in response.text.splitlines():
         if line.startswith("#"):
             assert line not in declarations
@@ -37,7 +37,7 @@ def _scrape(client: TestClient) -> tuple[set[str], dict[str, int]]:
         else:
             series, value = line.rsplit(" ", 1)
             assert series not in samples
-            samples[series] = int(value)
+            samples[series] = float(value)
     return declarations, samples
 
 
@@ -72,7 +72,14 @@ def test_scrape_counts_observations_across_transactions(migrated: Database) -> N
                 "# TYPE datapulse_checks_total counter",
                 "# TYPE datapulse_anomalies_total counter",
                 "# TYPE datapulse_incidents_open gauge",
+                "# TYPE datapulse_incident_mttd_ticks histogram",
+                "# TYPE datapulse_incident_mttr_seconds histogram",
+                "# TYPE datapulse_agent_runs_total counter",
+                "# TYPE datapulse_agent_tokens_total counter",
+                "# TYPE datapulse_agent_cost_usd_total counter",
+                "# TYPE datapulse_agent_run_seconds histogram",
                 "# TYPE datapulse_guardrail_violations_total counter",
+                "# TYPE datapulse_http_request_seconds histogram",
             }
             assert all(
                 f'datapulse_incidents_open{{severity="{severity}"}}' in before
