@@ -115,6 +115,8 @@ export function ConsoleShell({
 
   const [collapsed, setCollapsed] = React.useState(false);
   const [paletteOpen, setPaletteOpen] = React.useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = React.useState(false);
+  const pendingChordRef = React.useRef<string | null>(null);
 
   const activeRange = searchParams?.get("range") || "24h";
   const breadcrumbs = buildBreadcrumbs(pathname);
@@ -131,23 +133,60 @@ export function ConsoleShell({
   };
 
   React.useEffect(() => {
+    const chordRoutes: Record<string, string> = {
+      o: "/",
+      i: "/incidents",
+      a: "/approvals",
+      l: "/lineage",
+      s: "/sql",
+      r: "/rules",
+      m: "/simulator",
+    };
+
     const onKeyDown = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
         event.preventDefault();
         setPaletteOpen((v) => !v);
-      } else if (event.key === "Escape") {
+        setShortcutsOpen(false);
+        return;
+      }
+      if (event.key === "Escape") {
         setPaletteOpen(false);
-      } else if (
-        event.key === "[" &&
-        !(event.target instanceof HTMLInputElement) &&
-        !(event.target instanceof HTMLTextAreaElement)
-      ) {
+        setShortcutsOpen(false);
+        pendingChordRef.current = null;
+        return;
+      }
+      const inInput =
+        event.target instanceof HTMLInputElement ||
+        event.target instanceof HTMLTextAreaElement ||
+        event.target instanceof HTMLSelectElement;
+      if (inInput) return;
+
+      if (event.key === "?") {
+        event.preventDefault();
+        setShortcutsOpen((v) => !v);
+        return;
+      }
+      if (event.key === "[") {
         setCollapsed((v) => !v);
+        return;
+      }
+      if (pendingChordRef.current === "g") {
+        const dest = chordRoutes[event.key.toLowerCase()];
+        pendingChordRef.current = null;
+        if (dest) {
+          event.preventDefault();
+          router.push(dest);
+        }
+        return;
+      }
+      if (event.key.toLowerCase() === "g") {
+        pendingChordRef.current = "g";
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
+  }, [router]);
 
   const paletteCommands: PaletteCommand[] = React.useMemo(
     () =>
@@ -365,6 +404,41 @@ export function ConsoleShell({
         >
           <div className="w-full max-w-lg" onClick={(e) => e.stopPropagation()}>
             <CommandPalette commands={paletteCommands} />
+          </div>
+        </div>
+      )}
+
+      {/* Keyboard shortcuts modal (?) — UI-KEY-03: no approve/reject/activate shortcuts */}
+      {shortcutsOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Keyboard shortcuts"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-background/80 p-6"
+          onClick={() => setShortcutsOpen(false)}
+        >
+          <div
+            className="w-full max-w-md rounded-dialog border border-border bg-popover p-6 shadow-lg"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h2 className="text-title text-foreground">Keyboard shortcuts</h2>
+            <dl className="mt-4 flex flex-col gap-2 text-caption">
+              {[
+                ["⌘K / Ctrl K", "Command palette"],
+                ["?", "Show keyboard shortcuts"],
+                ["g o / g i / g a", "Overview / Incidents / Approvals"],
+                ["g l / g s", "Lineage / SQL Assistant"],
+                ["j / k / Enter", "Navigate and open incident rows"],
+                ["[", "Collapse or expand sidebar"],
+              ].map(([keys, desc]) => (
+                <div key={keys} className="flex items-center justify-between gap-4">
+                  <dt className="text-muted-foreground">{desc}</dt>
+                  <dd className="rounded-control border border-border bg-muted px-2 py-0.5 font-mono text-foreground">
+                    {keys}
+                  </dd>
+                </div>
+              ))}
+            </dl>
           </div>
         </div>
       )}

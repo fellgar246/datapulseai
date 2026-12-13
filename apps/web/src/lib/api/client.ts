@@ -1,11 +1,16 @@
 import type {
   ApiSchemas,
   BlastRadiusOut,
+  CatalogOut,
+  GraphOut,
   IncidentDetail,
   InvestigationQueued,
   PlanDecisionResponse,
   PlanDetail,
   RuleSuggestionDecisionResponse,
+  ScenarioOut,
+  SqlAssistantAnswer,
+  TicksOut,
   TokenResponse,
   UserProfile,
 } from "./schema.generated";
@@ -121,6 +126,11 @@ export class DataPulseApiClient {
     );
   }
 
+  getLineageGraph(params?: URLSearchParams): Promise<GraphOut> {
+    const qs = params && params.toString() ? `?${params.toString()}` : "";
+    return this.request<GraphOut>(`/api/v1/lineage/graph${qs}`);
+  }
+
   getBlastRadius(nodeId: string): Promise<BlastRadiusOut> {
     return this.request<BlastRadiusOut>(
       `/api/v1/lineage/${encodeURIComponent(nodeId)}/blast-radius`
@@ -162,5 +172,42 @@ export class DataPulseApiClient {
       `/api/v1/rules/suggestions/${encodeURIComponent(id)}/dismiss`,
       { method: "POST" }
     );
+  }
+
+  listChecks(params?: URLSearchParams): Promise<ApiSchemas["Page_CheckRead_"]> {
+    const qs = params && params.toString() ? `?${params.toString()}` : "";
+    return this.request<ApiSchemas["Page_CheckRead_"]>(`/api/v1/checks${qs}`);
+  }
+
+  askSql(question: string): Promise<SqlAssistantAnswer> {
+    return this.request<SqlAssistantAnswer>("/api/v1/sql-assistant/ask", {
+      method: "POST",
+      body: JSON.stringify({ question }),
+    });
+  }
+
+  listScenarios(): Promise<CatalogOut> {
+    return this.request<CatalogOut>("/api/v1/simulator/scenarios");
+  }
+
+  activateScenario(scenarioId: string): Promise<ScenarioOut> {
+    return this.request<ScenarioOut>(
+      `/api/v1/simulator/scenarios/${encodeURIComponent(scenarioId)}/activate`,
+      { method: "POST", body: JSON.stringify({}) }
+    );
+  }
+
+  deactivateScenario(scenarioId: string): Promise<ScenarioOut> {
+    return this.request<ScenarioOut>(
+      `/api/v1/simulator/scenarios/${encodeURIComponent(scenarioId)}/deactivate`,
+      { method: "POST", body: JSON.stringify({}) }
+    );
+  }
+
+  advanceTicks(ticks: number): Promise<TicksOut> {
+    return this.request<TicksOut>("/api/v1/simulator/tick", {
+      method: "POST",
+      body: JSON.stringify({ ticks }),
+    });
   }
 }
