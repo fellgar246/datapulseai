@@ -11,6 +11,7 @@ from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
 from contextlib import asynccontextmanager
 
 from fastapi import APIRouter, FastAPI, Request, Response
+from fastapi.middleware.cors import CORSMiddleware
 from redis.asyncio import Redis
 
 from datapulse_agents.guardrails.sql import AgentSqlReader
@@ -151,6 +152,18 @@ def create_app(
         version="0.1.0",
         summary="Detect, investigate and fix data incidents with a human in the loop.",
         lifespan=lifespan,
+    )
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=[
+            "http://localhost:3001",
+            "http://127.0.0.1:3001",
+            "http://localhost:3000",
+            "http://127.0.0.1:3000",
+        ],
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
     )
     install_error_handlers(app)
 

@@ -46,7 +46,8 @@ export class DataPulseApiClient {
   constructor(options: ApiClientOptions = {}) {
     this.baseUrl = (options.baseUrl ?? DEFAULT_BASE_URL).replace(/\/+$/, "");
     this.getToken = options.getToken ?? (() => null);
-    this.fetchImpl = options.fetchImpl ?? fetch;
+    this.fetchImpl =
+      options.fetchImpl ?? ((input, init) => globalThis.fetch(input, init));
   }
 
   async request<T>(path: string, init: RequestInit = {}): Promise<T> {
