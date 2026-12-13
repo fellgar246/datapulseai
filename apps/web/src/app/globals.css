@@ -1,0 +1,151 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/*
+ * DataPulse AI design tokens (§3 of docs/ui-guidelines.md).
+ * Neutral zinc base, single indigo accent, semantic status tokens.
+ */
+@layer base {
+  :root {
+    /* Spacing grid (4 px) */
+    --space-1: 0.25rem;
+    --space-2: 0.5rem;
+    --space-3: 0.75rem;
+    --space-4: 1rem;
+    --space-6: 1.5rem;
+    --space-8: 2rem;
+    --space-12: 3rem;
+
+    /* Shape radii (UI-SPC-02) */
+    --radius-control: 0.375rem;
+    --radius-card: 0.5rem;
+    --radius-dialog: 0.75rem;
+
+    /* Neutral zinc base — Light */
+    --background: 0 0% 100%;
+    --foreground: 240 10% 3.9%;
+    --card: 0 0% 100%;
+    --card-foreground: 240 10% 3.9%;
+    --popover: 0 0% 100%;
+    --popover-foreground: 240 10% 3.9%;
+    --secondary: 240 4.8% 95.9%;
+    --secondary-foreground: 240 5.9% 10%;
+    --muted: 240 4.8% 95.9%;
+    --muted-foreground: 240 3.8% 38%;
+    --accent: 240 4.8% 95.9%;
+    --accent-foreground: 240 5.9% 10%;
+    --border: 240 5.9% 88%;
+    --input: 240 5.9% 84%;
+
+    /* Single accent: indigo-600 (UI-COL-02) */
+    --primary: 243.4 75.4% 58.6%;
+    --primary-foreground: 0 0% 100%;
+    --ring: 243.4 75.4% 58.6%;
+
+    /* Destructive: red-600 */
+    --destructive: 0 72.2% 50.6%;
+    --destructive-foreground: 0 0% 100%;
+
+    /* Semantic status tokens (UI-COL-03, >= 4.5:1 text contrast on light bg) */
+    --status-healthy: 161.4 93.5% 27%;
+    --status-healthy-bg: 151.8 81% 95.9%;
+    --status-warning: 32.1 94.6% 34%;
+    --status-warning-bg: 48 96.5% 93%;
+    --status-high: 20.5 90.2% 38%;
+    --status-high-bg: 33.3 100% 94%;
+    --status-critical: 0 72.2% 45%;
+    --status-critical-bg: 0 85.7% 95.5%;
+    --status-critical-foreground: 0 0% 100%;
+    --status-info: 200.4 98% 34%;
+    --status-info-bg: 204 100% 95.5%;
+    --status-neutral: 240 3.8% 38%;
+    --status-neutral-bg: 240 4.8% 95.9%;
+
+    /* Categorical chart series distinct from status colors (UI-VIZ-06) */
+    --chart-1: 243.4 75.4% 58.6%;
+    --chart-2: 271.5 81.3% 55.9%;
+    --chart-3: 188.7 94.5% 36%;
+    --chart-4: 330.4 81.2% 54%;
+  }
+
+  .dark {
+    /* Neutral zinc base — Dark */
+    --background: 240 10% 3.9%;
+    --foreground: 0 0% 98%;
+    --card: 240 10% 6%;
+    --card-foreground: 0 0% 98%;
+    --popover: 240 10% 6%;
+    --popover-foreground: 0 0% 98%;
+    --secondary: 240 3.7% 15.9%;
+    --secondary-foreground: 0 0% 98%;
+    --muted: 240 3.7% 15.9%;
+    --muted-foreground: 240 5% 68%;
+    --accent: 240 3.7% 15.9%;
+    --accent-foreground: 0 0% 98%;
+    --border: 240 3.7% 20%;
+    --input: 240 3.7% 24%;
+
+    /* Single accent: indigo-400 (UI-COL-02) */
+    --primary: 234.5 89.5% 73.9%;
+    --primary-foreground: 240 10% 3.9%;
+    --ring: 234.5 89.5% 73.9%;
+
+    /* Destructive: red-500 */
+    --destructive: 0 84.2% 60.2%;
+    --destructive-foreground: 0 0% 100%;
+
+    /* Semantic status tokens — Dark */
+    --status-healthy: 156.2 71.6% 66.9%;
+    --status-healthy-bg: 163 60% 12%;
+    --status-warning: 43.3 96.4% 56.3%;
+    --status-warning-bg: 35 60% 12%;
+    --status-high: 27 96% 61%;
+    --status-high-bg: 24 60% 13%;
+    --status-critical: 0 90.6% 70.8%;
+    --status-critical-bg: 0 62.8% 22%;
+    --status-critical-foreground: 0 0% 100%;
+    --status-info: 198.4 93.2% 59.6%;
+    --status-info-bg: 202 60% 13%;
+    --status-neutral: 240 5% 68%;
+    --status-neutral-bg: 240 3.7% 15.9%;
+
+    /* Categorical chart series — Dark */
+    --chart-1: 234.5 89.5% 73.9%;
+    --chart-2: 270 95.2% 75.3%;
+    --chart-3: 188.7 85.7% 53.3%;
+    --chart-4: 328.6 85.5% 70.2%;
+  }
+
+  * {
+    @apply border-border;
+  }
+
+  body {
+    @apply bg-background text-foreground font-sans text-body antialiased;
+  }
+
+  /* UI-A11Y-02: Visible 2 px indigo focus ring on every interactive element */
+  :focus-visible {
+    outline: 2px solid hsl(var(--ring));
+    outline-offset: 2px;
+  }
+
+  /* UI-A11Y-05: Respect prefers-reduced-motion */
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+}
+
+@layer utilities {
+  .label-caps {
+    @apply text-caption font-medium uppercase tracking-wider text-muted-foreground;
+  }
+}
