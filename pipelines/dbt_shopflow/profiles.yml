@@ -7,3 +7,11 @@ shopflow:
       threads: 1
       settings:
         TimeZone: UTC
+    aws:
+      type: athena
+      s3_staging_dir: "{{ env_var('DATAPULSE_ATHENA_STAGING_DIR', 's3://datapulse-warehouse-demo/athena-results/') }}"
+      region_name: "{{ env_var('AWS_REGION', 'us-east-1') }}"
+      schema: "{{ env_var('DATAPULSE_ATHENA_SCHEMA', 'staging') }}"
+      database: "{{ env_var('DATAPULSE_ATHENA_DATABASE', 'awsdatacatalog') }}"
+      work_group: "{{ env_var('DATAPULSE_ATHENA_WORKGROUP', 'datapulse-demo') }}"
+      threads: 4

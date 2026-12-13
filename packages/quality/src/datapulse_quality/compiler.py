@@ -83,23 +83,24 @@ def compile_rule(
     parameters: Mapping[str, SqlParameter] | None = None,
 ) -> CompiledRule:
     """Compile a validated rule, binding optional SQL inputs and a freshness clock."""
-    if dialect != "duckdb":
+    if dialect not in ("duckdb", "athena"):
         raise InvalidInputError(f"quality rule compilation does not support dialect {dialect!r}")
+    sql_dialect = "trino" if dialect == "athena" else dialect
 
     params: dict[str, SqlParameter] = {}
     arguments = parameters or {}
     if isinstance(rule, ReconciliationRule):
-        return _compile_reconciliation(rule, arguments, params, dialect)
+        return _compile_reconciliation(rule, arguments, params, sql_dialect)
 
     if isinstance(rule, CustomSqlRule):
-        rows = _rule_select(rule.sql, arguments, params, dialect)
+        rows = _rule_select(rule.sql, arguments, params, sql_dialect)
     else:
-        relation = _table_relation(dataset, params, dialect)
+        relation = _table_relation(dataset, params, sql_dialect)
         rows = exp.select("*").from_(relation.as_("rule_source"))
         if isinstance(rule, FreshnessRule):
-            return _compile_freshness(rows, rule, as_of, params, dialect)
+            return _compile_freshness(rows, rule, as_of, params, sql_dialect)
         if not isinstance(rule, RowCountRule):
-            rows = _failing_rows(rows, rule, params, dialect)
+            rows = _failing_rows(rows, rule, params, sql_dialect)
 
     observed = _total_column("observed_value")
     has_sample = exp.GT(this=observed.copy(), expression=exp.Literal.number(0))
@@ -112,7 +113,7 @@ def compile_rule(
         threshold = {"max_failing_rows": 0}
         failed = has_sample.copy()
     totals = exp.select("COUNT(*) AS observed_value").from_("rule_rows")
-    sql = _observation_sql(rows, totals, failed, has_sample, dialect)
+    sql = _observation_sql(rows, totals, failed, has_sample, sql_dialect)
     return CompiledRule(sql, params, threshold)
 
 
@@ -120,6 +121,8 @@ def _table_relation(
     dataset: TableRef, params: dict[str, SqlParameter], dialect: str, parameter: str = "relation"
 ) -> exp.Table:
     """Resolve a dataset against the current catalog, including schema/catalog name clashes."""
+    if dialect != "duckdb":
+        return exp.table_(dataset.name, db=dataset.schema)
     params[parameter] = exp.table_(dataset.name, db=dataset.schema).sql(
         dialect=dialect, identify=True
     )

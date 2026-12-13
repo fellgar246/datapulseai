@@ -86,6 +86,12 @@ dagster: ## Run the ShopFlow Dagster UI and daemon on http://127.0.0.1:3000
 demo: ## Start the local stack and run the 48-tick ShopFlow demo
 	bash scripts/demo.sh
 
+aws-up: ## Scale up the AWS demo ECS services (desired_count=1)
+	terraform -chdir=infra/terraform/envs/demo apply -var="desired_count=1"
+
+aws-down: ## Scale down the AWS demo ECS services to 0 to eliminate idle compute cost
+	terraform -chdir=infra/terraform/envs/demo apply -var="desired_count=0"
+
 EVAL ?= detection
 eval: ## Run the ShopFlow detection, SQL, or RCA evaluation
 	$(UV) python -m evals.run_evals --eval "$(EVAL)" $(EVAL_ARGS)

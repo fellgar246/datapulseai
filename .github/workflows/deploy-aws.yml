@@ -1,0 +1,54 @@
+name: Deploy AWS (OIDC)
+
+on:
+  pull_request:
+    paths:
+      - "infra/terraform/**"
+  push:
+    branches: [main]
+    paths:
+      - "infra/terraform/**"
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+      - name: Configure AWS credentials via OIDC
+        if: ${{ vars.AWS_DEPLOY_ROLE_ARN != '' }}
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION || 'us-east-1' }}
+      - name: Terraform fmt and validate
+        run: |
+          terraform -chdir=infra/terraform/envs/demo fmt -check -recursive
+          terraform -chdir=infra/terraform/envs/demo init -backend=false
+          terraform -chdir=infra/terraform/envs/demo validate
+      - name: Terraform plan
+        if: ${{ vars.AWS_DEPLOY_ROLE_ARN != '' }}
+        run: terraform -chdir=infra/terraform/envs/demo plan -no-color
+
+  apply:
+    runs-on: ubuntu-latest
+    needs: plan
+    if: github.event_name != 'pull_request' && vars.AWS_DEPLOY_ROLE_ARN != ''
+    environment: demo
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+      - name: Configure AWS credentials via OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION || 'us-east-1' }}
+      - name: Terraform apply
+        run: |
+          terraform -chdir=infra/terraform/envs/demo init
+          terraform -chdir=infra/terraform/envs/demo apply -auto-approve
