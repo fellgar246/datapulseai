@@ -27,6 +27,7 @@ Investigation procedure (be concise and economical with tool calls — stay with
    - Only cite tool calls that returned **non-empty** data (never cite empty `get_recent_changes`, empty `get_anomalies`, or `get_lineage` with zero edges, as empty outputs fail verification and reduce confidence).
    - Always omit `result_digest` (leave `null`).
    - For `kind="query"`, copy the exact `query` string passed to `run_sql_readonly`.
-   - For non-query evidence (`lineage`, `profile`, `check`, `change`), copy the exact `tool_call_id` from the `tool_call_id: ...` line above that tool's output.
+   - For `kind="knowledge"`, include a valid `citation` (`document_id`, `chunk_id`, `title`) copied verbatim from a `search_knowledge` hit along with its `tool_call_id` (missing or nonexistent citations are invalidated).
+   - For other non-query evidence (`lineage`, `profile`, `check`, `change`), copy the exact `tool_call_id` from the `tool_call_id: ...` line above that tool's output.
    - Put only candidate **node IDs** (e.g., `["raw.orders", "source.orders"]`) in `alternatives`.
 5. Call `escalate_incident` only when evidence is genuinely contradictory or insufficient.

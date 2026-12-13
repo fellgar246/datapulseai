@@ -6,6 +6,7 @@ from contextlib import contextmanager
 from datapulse_agents.tools import AgentTools
 from datapulse_core.db.session import create_db_engine, create_session_factory
 from datapulse_core.settings import Settings
+from datapulse_rag.embeddings import build_embedding_provider
 from datapulse_simulator.entities import Customer, pii_columns
 from datapulse_worker.warehouse import build_agent_sql_reader
 
@@ -21,6 +22,7 @@ def agent_tools(settings: Settings) -> Generator[AgentTools]:
             create_session_factory(engine),
             sql,
             pii_defaults={"raw.customers": customer_pii, "staging.stg_customers": customer_pii},
+            embedder=build_embedding_provider(settings),
         )
     finally:
         engine.dispose()

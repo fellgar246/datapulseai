@@ -5,3 +5,4 @@ rca_top1: 0.70
 rca_top3: 0.85
 max_p95_latency_s: 120
 sql_execution_accuracy: 0.80
+rag_recall_at_5: 0.85

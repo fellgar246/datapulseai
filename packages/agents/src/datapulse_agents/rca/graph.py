@@ -69,6 +69,7 @@ _EVIDENCE_TOOLS: dict[str, EvidenceKind] = {
     "get_anomalies": "profile",
     "get_check_results": "check",
     "get_recent_changes": "change",
+    "search_knowledge": "knowledge",
 }
 
 
@@ -553,6 +554,8 @@ def _has_observation(kind: EvidenceKind, payload: Any) -> bool:
             cast("dict[str, object]", payload).get(section)
             for section in ("commits", "schema_diffs", "deploys")
         )
+    if kind == "knowledge":
+        return isinstance(payload, dict) and bool(cast("dict[str, object]", payload).get("hits"))
     return isinstance(payload, list) and bool(cast("list[object]", payload))
 
 

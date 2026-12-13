@@ -2,14 +2,14 @@
 
 import hashlib
 import json
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import Protocol
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from datapulse_agents.tools.models import RunSqlInput, RunSqlOutput
 from datapulse_core.errors import DataPulseError
-from datapulse_core.models import EvidenceItem, EvidenceKind, RootCauseHypothesis
+from datapulse_core.models import Citation, EvidenceItem, EvidenceKind, RootCauseHypothesis
 
 __all__ = [
     "MIN_VALID_EVIDENCE",
@@ -74,20 +74,26 @@ def verify_hypothesis(
     *,
     min_confidence: float = 0.5,
     observed: ObservedEvidence | None = None,
+    citation_verifier: Callable[[Citation], bool] | None = None,
 ) -> VerificationResult:
-    """Re-run every `query` evidence item, mark validity, and recalculate confidence.
+    """Re-run every `query` evidence item, verify citations, and recalculate confidence.
 
     Query evidence whose `result_digest` is missing, does not match the re-executed
     query result, or fails to execute under SQL guardrails is marked `valid=False`.
+    Knowledge evidence requires a `Citation` pointing to an existing `(document_id, chunk_id)`
+    in the knowledge base; missing or nonexistent citations invalidate the evidence.
     When fewer than `MIN_VALID_EVIDENCE` items remain valid, or recalculated
     confidence drops below `min_confidence`, the hypothesis is not accepted.
     """
+    checker = citation_verifier or getattr(tools, "verify_citation", None)
     verified: list[EvidenceItem] = []
     seen: set[tuple[EvidenceKind, str]] = set()
     for item in hypothesis.evidence:
         if item.kind == "query":
             valid_query = _verify_query_evidence(item, tools)
             source = (item.kind, normalize_sql(item.query)) if valid_query and item.query else None
+        elif item.kind == "knowledge":
+            source = _verify_knowledge_evidence(item, observed, checker)
         else:
             source = (observed or {}).get(item.tool_call_id or "")
         is_valid = source is not None and source[0] == item.kind and source not in seen
@@ -124,6 +130,28 @@ def verify_hypothesis(
         original_confidence=hypothesis.confidence,
         reason=reason,
     )
+
+
+def _verify_knowledge_evidence(
+    item: EvidenceItem,
+    observed: ObservedEvidence | None,
+    checker: Callable[[Citation], bool] | None,
+) -> tuple[EvidenceKind, str] | None:
+    if item.citation is None:
+        return None
+    if observed is not None and item.tool_call_id is not None:
+        obs = observed.get(item.tool_call_id)
+        if obs is None or obs[0] != "knowledge":
+            return None
+    if checker is None:
+        return None
+    try:
+        exists = bool(checker(item.citation))
+    except DataPulseError:
+        return None
+    if not exists:
+        return None
+    return ("knowledge", f"{item.citation.document_id}:{item.citation.chunk_id}")
 
 
 def _verify_query_evidence(item: EvidenceItem, tools: QueryRunner) -> bool:
