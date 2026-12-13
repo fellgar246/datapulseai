@@ -1,0 +1,195 @@
+version: 1
+questions:
+  # --- Runbooks (11) ---
+  - id: rag_01
+    category: runbook
+    query: "upstream renamed amount to amount_cents causing 100% NULLs in staging"
+    expected_source_paths:
+      - "knowledge/runbooks/schema_change.md"
+    expected_heading: "Symptoms"
+
+  - id: rag_02
+    category: runbook
+    query: "how to remediate a breaking schema_change column rename and backfill"
+    expected_source_paths:
+      - "knowledge/runbooks/schema_change.md"
+    expected_heading: "Remediation"
+
+  - id: rag_03
+    category: runbook
+    query: "freshness check failed on raw.payments max created_at lag"
+    expected_source_paths:
+      - "knowledge/runbooks/late_data.md"
+    expected_heading: "Symptoms"
+
+  - id: rag_04
+    category: runbook
+    query: "how to prevent late_data with idempotent watermark lookback windows"
+    expected_source_paths:
+      - "knowledge/runbooks/late_data.md"
+    expected_heading: "Prevention"
+
+  - id: rag_05
+    category: runbook
+    query: "unique check failed on raw.orders replayed batch duplicate primary_key updated_at"
+    expected_source_paths:
+      - "knowledge/runbooks/duplicate_ingestion.md"
+    expected_heading: "Diagnosis"
+
+  - id: rag_06
+    category: runbook
+    query: "deduplicate raw partition batch retry duplicate_ingestion remediation"
+    expected_source_paths:
+      - "knowledge/runbooks/duplicate_ingestion.md"
+    expected_heading: "Remediation"
+
+  - id: rag_07
+    category: runbook
+    query: "unexpected NULL customer_id or cross-table amount currency unit shift upstream_bug"
+    expected_source_paths:
+      - "knowledge/runbooks/upstream_bug.md"
+    expected_heading: "Symptoms"
+
+  - id: rag_08
+    category: runbook
+    query: "how to diagnose upstream_bug unit currency shift comparing orders amount vs payments"
+    expected_source_paths:
+      - "knowledge/runbooks/upstream_bug.md"
+    expected_heading: "Diagnosis"
+
+  - id: rag_09
+    category: runbook
+    query: "join fanout multiplied order_count and revenue in marts.daily_revenue transform_logic"
+    expected_source_paths:
+      - "knowledge/runbooks/transform_logic.md"
+    expected_heading: "Symptoms"
+
+  - id: rag_10
+    category: runbook
+    query: "segment_volume anomaly entire country or date partition missing zero rows"
+    expected_source_paths:
+      - "knowledge/runbooks/missing_partition.md"
+    expected_heading: "Symptoms"
+
+  - id: rag_11
+    category: runbook
+    query: "psi_ks quantile drift distribution_shift anomaly without schema change or fanout"
+    expected_source_paths:
+      - "knowledge/runbooks/distribution_shift.md"
+    expected_heading: "Symptoms"
+
+  # --- Data Contracts (8) ---
+  - id: rag_12
+    category: contract
+    query: "OrderContract raw.orders_quarantine contract_policy warn vs quarantine"
+    expected_source_paths:
+      - "knowledge/contracts/orders.md"
+
+  - id: rag_13
+    category: contract
+    query: "allowed ShopFlow market country codes US MX BR GB DE ES in OrderContract"
+    expected_source_paths:
+      - "knowledge/contracts/orders.md"
+
+  - id: rag_14
+    category: contract
+    query: "CustomerContract personal data email phone raw.customers_quarantine"
+    expected_source_paths:
+      - "knowledge/contracts/customers.md"
+
+  - id: rag_15
+    category: contract
+    query: "what fields are validated by CustomerContract for shopflow_src.customers"
+    expected_source_paths:
+      - "knowledge/contracts/customers.md"
+
+  - id: rag_16
+    category: contract
+    query: "PaymentContract allowed payment method card paypal bank_transfer gift_card"
+    expected_source_paths:
+      - "knowledge/contracts/payments.md"
+
+  - id: rag_17
+    category: contract
+    query: "where are rejected rows stored for raw.payments_quarantine PaymentContract"
+    expected_source_paths:
+      - "knowledge/contracts/payments.md"
+
+  - id: rag_18
+    category: contract
+    query: "ProductContract landing CSV files price in USD is_active boolean"
+    expected_source_paths:
+      - "knowledge/contracts/products.md"
+
+  - id: rag_19
+    category: contract
+    query: "valid product categories electronics home apparel beauty sports books raw.products_quarantine"
+    expected_source_paths:
+      - "knowledge/contracts/products.md"
+
+  # --- dbt Documentation (11) ---
+  - id: rag_20
+    category: dbt_doc
+    query: "daily_revenue_grain_is_unique UTC date country currency marts.daily_revenue"
+    expected_source_paths:
+      - "dbt/marts.daily_revenue.md"
+
+  - id: rag_21
+    category: dbt_doc
+    query: "marts.daily_revenue owner data-commerce sla_severity critical revenue column"
+    expected_source_paths:
+      - "dbt/marts.daily_revenue.md"
+
+  - id: rag_22
+    category: dbt_doc
+    query: "customer_ltv_grain_is_unique lifetime_value placed orders per known customer"
+    expected_source_paths:
+      - "dbt/marts.customer_ltv.md"
+
+  - id: rag_23
+    category: dbt_doc
+    query: "product_performance_grain_is_unique units_sold and revenue per catalog product"
+    expected_source_paths:
+      - "dbt/marts.product_performance.md"
+
+  - id: rag_24
+    category: dbt_doc
+    query: "staging.stg_orders customer_id upstream nulls are preserved channel web mobile_app marketplace"
+    expected_source_paths:
+      - "dbt/staging.stg_orders.md"
+
+  - id: rag_25
+    category: dbt_doc
+    query: "staging.stg_customers registered customer full_name email phone city"
+    expected_source_paths:
+      - "dbt/staging.stg_customers.md"
+
+  - id: rag_26
+    category: dbt_doc
+    query: "staging.stg_payments payment attempt provider captured failed method"
+    expected_source_paths:
+      - "dbt/staging.stg_payments.md"
+
+  - id: rag_27
+    category: dbt_doc
+    query: "staging.stg_products sku catalog unit price USD is_active CSV fields converted"
+    expected_source_paths:
+      - "dbt/staging.stg_products.md"
+
+  - id: rag_28
+    category: dbt_doc
+    query: "raw.orders versions of ShopFlow orders extracted from source database"
+    expected_source_paths:
+      - "dbt/raw.orders.md"
+
+  - id: rag_29
+    category: dbt_doc
+    query: "raw.payments versions of payment attempts extracted from REST API"
+    expected_source_paths:
+      - "dbt/raw.payments.md"
+
+  - id: rag_30
+    category: dbt_doc
+    query: "raw.products product catalog snapshots loaded from landing CSV files"
+    expected_source_paths:
+      - "dbt/raw.products.md"

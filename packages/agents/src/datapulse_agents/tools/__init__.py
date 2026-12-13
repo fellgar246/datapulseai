@@ -15,6 +15,12 @@ from datapulse_agents.tools.changes import (
     GetRecentChangesOutput,
     get_recent_changes,
 )
+from datapulse_agents.tools.knowledge import (
+    SearchKnowledgeInput,
+    SearchKnowledgeOutput,
+    citation_exists,
+    search_knowledge,
+)
 from datapulse_agents.tools.models import (
     AnomalyOutput,
     CheckResultOutput,
@@ -41,10 +47,13 @@ from datapulse_core.db.tables import (
     QualityRule,
 )
 from datapulse_core.errors import InvalidInputError, NotFoundError
-from datapulse_core.interfaces import LLMMessage, ToolCall, ToolSpec
+from datapulse_core.interfaces import EmbeddingProvider, LLMMessage, ToolCall, ToolSpec
+from datapulse_core.models import Citation
 from datapulse_lineage.queries import LineageQueries
 from datapulse_lineage.repository import LineageGraphCache
 from datapulse_profiling.repository import ProfileRepository
+from datapulse_rag.embeddings import LocalEmbeddingProvider
+from datapulse_rag.search import HybridSearch
 
 __all__ = ["AgentTools", "untrusted_json", "untrusted_tool_result"]
 
@@ -107,11 +116,13 @@ class AgentTools:
         sql_reader: AgentSqlReader,
         *,
         pii_defaults: Mapping[str, Set[str]] | None = None,
+        embedder: EmbeddingProvider | None = None,
     ) -> None:
         self._sessions = sessions
         self._lineage = LineageGraphCache(sessions)
         self._sql = sql_reader
         self._pii_defaults: Mapping[str, Set[str]] = pii_defaults or {}
+        self._knowledge = HybridSearch(embedder or LocalEmbeddingProvider())
         definitions = (
             _tool(
                 "run_sql_readonly", "Run a guarded SQL query.", RunSqlInput, self.run_sql_readonly
@@ -141,6 +152,13 @@ class AgentTools:
                 "an inclusive timestamp with a time zone.",
                 GetRecentChangesInput,
                 self.get_recent_changes,
+            ),
+            _tool(
+                "search_knowledge",
+                "Search runbooks, data contracts, dbt documentation, and postmortems "
+                "using hybrid full-text and vector search.",
+                SearchKnowledgeInput,
+                self.search_knowledge,
             ),
         )
         self._tools = {tool.spec.name: tool for tool in definitions}
@@ -257,6 +275,14 @@ class AgentTools:
                 .order_by(Anomaly.created_at, Anomaly.id)
             )
             return GetAnomaliesOutput(tuple(AnomalyOutput.model_validate(row) for row in rows))
+
+    def search_knowledge(self, request: SearchKnowledgeInput) -> SearchKnowledgeOutput:
+        with self._sessions() as session:
+            return search_knowledge(session, self._knowledge, request)
+
+    def verify_citation(self, citation: Citation) -> bool:
+        with self._sessions() as session:
+            return citation_exists(session, citation)
 
 
 def _dataset_id(session: Session, dataset: str) -> UUID:

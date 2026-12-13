@@ -267,4 +267,5 @@ def test_agent_tools_read_and_mask_real_data(migrated: Database, tmp_path: Path)
             "get_anomalies",
             "get_recent_changes",
             "run_sql_readonly",
+            "search_knowledge",
         }
