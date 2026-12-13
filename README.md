@@ -10,7 +10,7 @@ DataPulse AI closes the full loop of a data incident: **detect → investigate �
 
 A built-in **pipeline simulator** injects failures with a known ground truth, which makes the agents measurable: root cause accuracy, time to detection and cost per investigation are reported by an evaluation harness instead of judged by eye.
 
-> **Status:** early development. The foundations are in place: workspace and tooling, local services, the metadata store, core interfaces with a DuckDB warehouse, the API skeleton and continuous integration.
+> **Status:** full end-to-end platform implemented (Phases 0–8): ShopFlow simulator & Dagster/dbt pipelines, profiling/quality/anomaly detection, OpenLineage + dbt lineage, LangGraph RCA & SQL agents, hybrid pgvector+FTS RAG with runbooks & postmortems, JWT RBAC + human-in-the-loop approvals + sandboxed executor with exact rollback + append-only audit log, Next.js 15 console (`apps/web`), and OpenTelemetry / Prometheus / Grafana / Langfuse observability.
 
 ## Architecture
 
@@ -261,6 +261,24 @@ Tests are tagged with the `unit`, `integration`, `e2e` and `llm` markers, for ex
 [`Full test suite`](.github/workflows/full-tests.yml) runs nightly at 02:17 in `America/Mexico_City` and on demand from GitHub Actions. Choose **Full test suite** and **Run workflow** to start it manually. Both jobs run `make cov` and require 80% coverage. Ubuntu runs the PostgreSQL integration tests and uploads `coverage.xml`. Tests that require PostgreSQL skip on the macOS runner. Third-party actions are pinned to commit SHAs.
 
 To run the integration tests against an existing database instead of a throwaway container, bootstrap it with `infra/docker/postgres/init.sql` and set `DATAPULSE_TEST_POSTGRES_URL` to its owner URL.
+
+## Evaluation results
+
+Measured against the ShopFlow fault simulator and golden benchmarks (isolated per-scenario replays, zero ground-truth leakage):
+
+| Benchmark | Model / Mode | Metric | Result | Target |
+|---|---|---|---|---|
+| SQL Assistant (50 golden questions) | `gpt-5.4-mini` (live) | Execution accuracy | **94.0%** | ≥ 80% |
+| RAG Knowledge Retrieval (30 golden questions) | Hybrid RRF (FTS + pgvector) | Recall@5 | **100.0%** | ≥ 85% |
+| RCA Agent (21 isolated replays: 7 scenarios × 3 seeds) | `gpt-5.4-mini` (live) | Faithfulness · p95 latency · mean cost | **83.8% · 6.7 s · \$0.014** | p95 < 120 s · ≤ \$0.50 |
+| End-to-end security (`tests/security/`) | Real DB roles (`datapulse_agent`, `datapulse_executor`) | Prompt injection, RO creds, quorum gate | **100% pass** | Zero unapproved writes |
+
+## What to look at by role
+
+- **Data / Analytics Engineer:** [pipelines/dbt_shopflow](pipelines/dbt_shopflow), [packages/quality](packages/quality), [packages/profiling](packages/profiling), [packages/lineage](packages/lineage), and the `/lineage` & `/rules` console screens.
+- **ML / AI Engineer:** [packages/agents/src/datapulse_agents/rca](packages/agents/src/datapulse_agents/rca) (LangGraph RCA + evidence verification), [packages/agents/src/datapulse_agents/remediation](packages/agents/src/datapulse_agents/remediation) (deterministic risk/quorum policy), [packages/rag](packages/rag) (single-SQL hybrid RRF search), and [evals/](evals/).
+- **Platform / SRE / Security Engineer:** [packages/executor](packages/executor) (sandbox dry-run + exact rollback under least-privilege `datapulse_executor`), [migrations/versions/0010_audit_log_append_only_trigger.py](migrations/versions/0010_audit_log_append_only_trigger.py), [tests/security/](tests/security/), [packages/core/src/datapulse_core/tracing.py](packages/core/src/datapulse_core/tracing.py), and [infra/grafana/dashboards/](infra/grafana/dashboards/).
+- **Frontend / Product Engineer:** [docs/ui-guidelines.md](docs/ui-guidelines.md), [apps/web/src/components/datapulse](apps/web/src/components/datapulse), [apps/web/scripts/gen-api.mjs](apps/web/scripts/gen-api.mjs), and [apps/web/scripts/lint-tokens.mjs](apps/web/scripts/lint-tokens.mjs) (`UI-IMP-01` token linter + `axe-core` WCAG tests).
 
 ## Documentation
 

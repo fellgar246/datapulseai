@@ -1,0 +1,47 @@
+{
+  "uid": "datapulse-data-reliability",
+  "title": "Data reliability",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "15s",
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Open incidents by severity",
+      "gridPos": { "h": 6, "w": 8, "x": 0, "y": 0 },
+      "targets": [{ "expr": "sum by (severity) (datapulse_incidents_open)", "refId": "A" }]
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "Pipeline runs by status",
+      "gridPos": { "h": 8, "w": 16, "x": 8, "y": 0 },
+      "targets": [{ "expr": "sum by (dataset, status) (datapulse_pipeline_runs_total)", "refId": "A" }]
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "Quality checks failed",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 8 },
+      "targets": [{ "expr": "sum by (dataset, rule_type) (datapulse_checks_total{status=\"failed\"})", "refId": "A" }]
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "Anomalies detected",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 8 },
+      "targets": [{ "expr": "sum by (dataset, kind) (datapulse_anomalies_total)", "refId": "A" }]
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Incident MTTD (ticks) & MTTR (seconds)",
+      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 16 },
+      "targets": [
+        { "expr": "histogram_quantile(0.95, sum by (le) (rate(datapulse_incident_mttd_ticks_bucket[15m])))", "refId": "A" },
+        { "expr": "histogram_quantile(0.95, sum by (le) (rate(datapulse_incident_mttr_seconds_bucket[15m])))", "refId": "B" }
+      ]
+    }
+  ]
+}

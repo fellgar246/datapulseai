@@ -6,6 +6,7 @@ Run locally with:
 """
 
 import logging
+import time
 from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
 from contextlib import asynccontextmanager
 
@@ -41,8 +42,10 @@ from datapulse_core.db.session import create_db_engine, create_session_factory
 from datapulse_core.ids import new_id
 from datapulse_core.interfaces import TaskQueue
 from datapulse_core.logging import bind_context, configure_logging, get_logger
+from datapulse_core.metrics import observe_http_request
 from datapulse_core.queue.arq import ArqTaskQueue
 from datapulse_core.settings import Settings, get_settings
+from datapulse_core.tracing import configure_tracing, start_span
 from datapulse_core.warehouse.duckdb import DuckDBWarehouse
 from datapulse_lineage.repository import LineageGraphCache
 from datapulse_simulator.entities import Customer, pii_columns
@@ -77,6 +80,10 @@ def create_app(
     """
     settings = settings or get_settings()
     configure_logging()
+    configure_tracing(
+        endpoint=str(settings.otel_endpoint) if settings.otel_endpoint else None,
+        service_name="datapulse-api",
+    )
     # Uvicorn installs its own plain-text handlers; send its records through the
     # JSON root handler instead so every log line has the same shape.
     for name in _SERVER_LOGGERS:
@@ -152,12 +159,26 @@ def create_app(
         request: Request, call_next: Callable[[Request], Awaitable[Response]]
     ) -> Response:
         request_id = request.headers.get(REQUEST_ID_HEADER) or str(new_id())
-        with bind_context(trace_id=request_id):
+        started = time.perf_counter()
+        with (
+            start_span(
+                f"http {request.method} {request.url.path}",
+                trace_id=request_id,
+                attributes={"http.method": request.method, "http.route": request.url.path},
+            ),
+            bind_context(trace_id=request_id),
+        ):
             try:
                 response = await call_next(request)
             except Exception:
                 log.exception("unhandled_error", method=request.method, path=request.url.path)
                 response = internal_error_response(request)
+        observe_http_request(
+            request.url.path,
+            request.method,
+            response.status_code,
+            time.perf_counter() - started,
+        )
         response.headers[REQUEST_ID_HEADER] = request_id
         return response
 
