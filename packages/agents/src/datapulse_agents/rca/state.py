@@ -6,6 +6,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from datapulse_agents.rca.feedback import ReviewerFeedback
 from datapulse_agents.rca.verify import VerificationResult
 from datapulse_core.interfaces import LLMMessage, ToolCall
 from datapulse_core.models import EvidenceKind, IncidentStatus, RootCauseHypothesis, Severity
@@ -68,6 +69,7 @@ class RCAContext(BaseModel):
     incident: RCAIncident
     signals: tuple[RCASignal, ...]
     reconciliations: tuple[RCAReconciliation, ...] = Field(default=(), exclude=True)
+    reviewer_feedback: tuple[ReviewerFeedback, ...] = Field(default=(), exclude=True)
 
 
 class RCAResult(BaseModel):

@@ -15,6 +15,7 @@ from datapulse_core.ids import new_id
 
 __all__ = [
     "DEFAULT_QUEUE_NAME",
+    "EXECUTE_PLAN_TASK",
     "INVESTIGATE_INCIDENT_TASK",
     "TRIAGE_INCIDENT_TASK",
     "ArqTaskQueue",
@@ -24,6 +25,7 @@ __all__ = [
 DEFAULT_QUEUE_NAME = "datapulse:investigations"
 TRIAGE_INCIDENT_TASK = "triage_incident"
 INVESTIGATE_INCIDENT_TASK = "investigate_incident"
+EXECUTE_PLAN_TASK = "execute_plan"
 _GROUP = "investigation-workers"
 _ENQUEUE_ONCE = """
 if redis.call('HEXISTS', KEYS[2], ARGV[1]) == 0 then

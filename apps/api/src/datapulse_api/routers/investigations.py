@@ -6,11 +6,11 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, status
 from pydantic import BaseModel
 
+from datapulse_agents.rca.feedback import reopen_with_feedback
 from datapulse_api.auth import require_role
 from datapulse_api.deps import DbSession, TaskQueueDep
 from datapulse_core.db.tables import Incident
 from datapulse_core.errors import InvalidTransitionError, NotFoundError
-from datapulse_core.incidents.service import IncidentService
 from datapulse_core.models import IncidentStatus
 from datapulse_core.queue.arq import INVESTIGATE_INCIDENT_TASK, TRIAGE_INCIDENT_TASK
 
@@ -52,8 +52,7 @@ async def investigate_incident(
     elif incident.status == "investigating":
         task_name = INVESTIGATE_INCIDENT_TASK
     elif incident.status in ("rejected", "rolled_back"):
-        IncidentService().transition(session, id, "investigating", actor_type="system", actor="api")
-        session.flush()
+        reopen_with_feedback(session, incident_id=id, actor="api")
         task_name = INVESTIGATE_INCIDENT_TASK
     else:
         raise InvalidTransitionError(

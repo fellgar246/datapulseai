@@ -17,12 +17,15 @@ __all__ = [
     "AnomalyKind",
     "Citation",
     "DomainEvent",
+    "DryRunSummary",
     "EventName",
     "EvidenceItem",
     "EvidenceKind",
     "IncidentStatus",
     "LineageOrigin",
     "RemediationAction",
+    "RemediationPlanProposal",
+    "RiskLevel",
     "RootCauseCategory",
     "RootCauseHypothesis",
     "RuleType",
@@ -31,6 +34,7 @@ __all__ = [
 ]
 
 Severity = Literal["low", "medium", "high", "critical"]
+RiskLevel = Literal["low", "medium", "high"]
 LineageOrigin = Literal["dbt", "openlineage", "sqlglot"]
 LINEAGE_NODE_ID_PATTERN = r"^(source|raw|staging|marts)[.][a-z_][a-z0-9_]*([.][a-z_][a-z0-9_]*)?$"
 
@@ -151,6 +155,46 @@ class RootCauseHypothesis(BaseModel):
     evidence: Annotated[list[EvidenceItem], Field(min_length=2)]
     confidence: Annotated[float, Field(ge=0.0, le=1.0, allow_inf_nan=False)]
     alternatives: list[str] = Field(default_factory=list)
+
+
+class DryRunSummary(BaseModel):
+    """Structured outcome of running a remediation plan in an isolated sandbox."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    passed: bool
+    rows_affected: Annotated[int, Field(ge=0)]
+    failing_checks_before: Annotated[int, Field(ge=0)]
+    failing_checks_after: Annotated[int, Field(ge=0)]
+    sample_diff: list[dict[str, Any]] = Field(default_factory=list[dict[str, Any]])
+    error: str | None = None
+
+
+class RemediationPlanProposal(BaseModel):
+    """Structured remediation plan (§7.2) with deterministic risk and rollback."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    action: RemediationAction
+    target_nodes: Annotated[
+        list[Annotated[str, Field(pattern=LINEAGE_NODE_ID_PATTERN)]], Field(min_length=1)
+    ]
+    statements: Annotated[list[Annotated[str, Field(min_length=1)]], Field(min_length=1)]
+    rollback: Annotated[list[Annotated[str, Field(min_length=1)]], Field(min_length=1)]
+    risk: RiskLevel
+    requires_approvers: Annotated[int, Field(ge=1, le=2)]
+    rationale: Annotated[str, Field(min_length=1)]
+    dry_run: DryRunSummary | None = None
+
+    @model_validator(mode="after")
+    def _validate_approvers_policy(self) -> Self:
+        expected = 2 if self.risk == "high" else 1
+        if self.requires_approvers != expected:
+            raise ValueError(
+                f"requires_approvers must be {expected} for risk={self.risk!r}, "
+                f"got {self.requires_approvers}"
+            )
+        return self
 
 
 class DomainEvent(BaseModel):

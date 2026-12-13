@@ -21,6 +21,8 @@ from datapulse_api.errors import install_error_handlers, internal_error_response
 from datapulse_api.health import HealthCheck, PostgresCheck, RedisCheck
 from datapulse_api.routers import (
     anomalies,
+    audit,
+    auth,
     checks,
     datasets,
     health,
@@ -29,6 +31,8 @@ from datapulse_api.routers import (
     lineage,
     lineage_events,
     metrics,
+    plans,
+    rules,
     simulator,
     sql_assistant,
     stream,
@@ -158,16 +162,20 @@ def create_app(
         return response
 
     v1 = APIRouter(prefix=API_PREFIX)
+    v1.include_router(auth.router)
     v1.include_router(datasets.router)
     v1.include_router(checks.router)
     v1.include_router(anomalies.router)
     v1.include_router(incidents.router)
     v1.include_router(investigations.router)
+    v1.include_router(plans.router)
+    v1.include_router(rules.router)
     v1.include_router(stream.router)
     v1.include_router(lineage.router)
     v1.include_router(lineage_events.router)
     v1.include_router(simulator.router)
     v1.include_router(sql_assistant.router)
+    v1.include_router(audit.router)
     app.include_router(health.router)
     app.include_router(metrics.router)
     app.include_router(v1)

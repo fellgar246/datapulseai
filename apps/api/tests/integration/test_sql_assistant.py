@@ -16,9 +16,11 @@ from datapulse_agents.guardrails.sql import AgentSqlReader
 from datapulse_agents.runtime.budget import BudgetLimits
 from datapulse_agents.sql import SUBMIT_SQL_TOOL, SqlAgent
 from datapulse_agents.tools import AgentTools
+from datapulse_api.auth import create_access_token
 from datapulse_api.main import create_app
 from datapulse_core.db.session import create_session_factory
 from datapulse_core.db.tables import AgentRun, AgentStep, Dataset, DatasetColumn
+from datapulse_core.ids import new_id
 from datapulse_core.interfaces import LLMRequest, LLMResponse, LLMUsage, ToolCall
 from datapulse_core.settings import Settings
 from datapulse_core.testing.postgres import Database
@@ -139,8 +141,18 @@ def _build_client(
         "fixture-reasoning",
         BudgetLimits.from_settings(settings),
     )
+    token = create_access_token(
+        user_id=new_id(),
+        email="engineer@datapulse.local",
+        display_name="Test Engineer",
+        role="engineer",
+        secret=settings.jwt_secret.get_secret_value(),
+    )
     try:
-        with TestClient(create_app(settings, health_checks=[], sql_agent=agent)) as client:
+        with TestClient(
+            create_app(settings, health_checks=[], sql_agent=agent),
+            headers={"Authorization": f"Bearer {token}"},
+        ) as client:
             yield client
     finally:
         agent_engine.dispose()

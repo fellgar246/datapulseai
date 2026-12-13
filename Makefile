@@ -68,6 +68,9 @@ cov: ## Run tests with coverage; fails below 80%
 migrate: ## Apply database migrations up to the latest revision
 	$(UV) alembic upgrade head
 
+seed: ## Seed the local demo users (viewer, engineer, approver1, approver2, admin)
+	$(UV) python scripts/seed_users.py
+
 migration: ## Create a migration from model changes: make migration m="add x"
 	@test -n "$(m)" || { echo 'usage: make migration m="describe the change"'; exit 1; }
 	$(UV) alembic revision --autogenerate -m "$(m)"

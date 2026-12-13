@@ -9,7 +9,7 @@ from datapulse_core.db.tables import QualityRule
 from datapulse_core.errors import ConfigurationError
 from datapulse_quality.schema import Rule
 
-type RuleOrigin = Literal["yaml", "dbt"]
+type RuleOrigin = Literal["yaml", "dbt", "suggested"]
 
 
 def stage_rule_version(
