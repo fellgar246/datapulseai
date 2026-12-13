@@ -32,6 +32,7 @@ from datapulse_api.routers import (
     lineage_events,
     metrics,
     plans,
+    rules,
     simulator,
     sql_assistant,
     stream,
@@ -168,6 +169,7 @@ def create_app(
     v1.include_router(incidents.router)
     v1.include_router(investigations.router)
     v1.include_router(plans.router)
+    v1.include_router(rules.router)
     v1.include_router(stream.router)
     v1.include_router(lineage.router)
     v1.include_router(lineage_events.router)

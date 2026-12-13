@@ -12,6 +12,7 @@ from pydantic import ValidationError
 from sqlalchemy import func, literal, select, union_all
 from sqlalchemy.orm import Session, sessionmaker
 
+from datapulse_agents.rca.feedback import load_reviewer_feedback
 from datapulse_agents.rca.prompts import (
     ESCALATE_INCIDENT_TOOL,
     PROMPT_VERSION,
@@ -507,6 +508,7 @@ class RCAAgent:
                 incident=RCAIncident.model_validate(incident),
                 signals=_signals(session, incident_id),
                 reconciliations=_failed_reconciliations(session, incident_id),
+                reviewer_feedback=load_reviewer_feedback(session, incident_id),
             )
 
 

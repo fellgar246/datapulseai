@@ -6,6 +6,7 @@ from importlib.resources import files
 
 from pydantic import ValidationError
 
+from datapulse_agents.rca.feedback import build_reviewer_feedback_message
 from datapulse_agents.rca.state import EscalateInput, RCAContext
 from datapulse_agents.rca.verify import normalize_sql
 from datapulse_agents.tools import untrusted_json
@@ -79,7 +80,11 @@ def build_plan_messages(context: RCAContext, *, version: str = PROMPT_VERSION) -
         candidate_root=candidate_root,
         incident_json=untrusted_json(context),
     )
-    return [LLMMessage(role="user", content=content)]
+    messages = [LLMMessage(role="user", content=content)]
+    feedback_message = build_reviewer_feedback_message(context.reviewer_feedback)
+    if feedback_message is not None:
+        messages.append(feedback_message)
+    return messages
 
 
 def build_rca_request(
