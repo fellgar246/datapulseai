@@ -7,8 +7,10 @@ from fastapi.testclient import TestClient
 from sqlalchemy import update
 from sqlalchemy.orm import Session
 
+from datapulse_api.auth import create_access_token
 from datapulse_api.main import create_app
 from datapulse_core.db.tables import Dataset
+from datapulse_core.ids import new_id
 from datapulse_core.settings import Settings
 from datapulse_core.testing.postgres import Database
 from datapulse_lineage.graph import Edge, Node
@@ -49,7 +51,17 @@ def test_lineage_reads_resolve_graph_and_catalog_changes(migrated: Database) -> 
             repository.add_edge(Edge(RAW, MART, "dbt"))
             repository.add_edge(Edge(f"{RAW}.amount", f"{MART}.revenue", "sqlglot"))
 
-        with TestClient(create_app(settings, health_checks=[])) as client:
+        token = create_access_token(
+            user_id=new_id(),
+            email="viewer@datapulse.local",
+            display_name="Test Viewer",
+            role="viewer",
+            secret=settings.jwt_secret.get_secret_value(),
+        )
+        with TestClient(
+            create_app(settings, health_checks=[]),
+            headers={"Authorization": f"Bearer {token}"},
+        ) as client:
             downstream = client.get(f"{PREFIX}/{SOURCE}/downstream", params={"depth": 1})
             assert downstream.status_code == HTTPStatus.OK, downstream.text
             graph = downstream.json()

@@ -181,6 +181,28 @@ services:
       start_period: 15s
     restart: unless-stopped
 
+  executor:
+    build:
+      context: .
+      dockerfile: infra/docker/python/Dockerfile
+      args:
+        PACKAGE: datapulse-executor
+    image: datapulse-executor:local
+    profiles: [core, full]
+    command: [python, -c, "import time; time.sleep(3600)"]
+    environment:
+      DATAPULSE_DB_EXECUTOR_URL: postgresql+psycopg://datapulse_executor:${DATAPULSE_DB_EXECUTOR_PASSWORD:?set DATAPULSE_DB_EXECUTOR_PASSWORD in .env}@postgres:5432/datapulse
+      DATAPULSE_REDIS_URL: redis://redis:6379/0
+      DATAPULSE_WAREHOUSE_PATH: ${DATAPULSE_SHOPFLOW_DATA_DIR:-/data}/warehouse.duckdb
+    volumes:
+      - shopflow-data:/data
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
   migrate:
     <<: *dagster-image
     profiles: [tools]

@@ -24,6 +24,7 @@ from sqlalchemy.pool import QueuePool
 
 from datapulse_agents.runtime.budget import BudgetLimits
 from datapulse_agents.runtime.recorder import AgentRecorder
+from datapulse_api.auth import create_access_token
 from datapulse_api.main import create_app
 from datapulse_core.db.session import create_session_factory
 from datapulse_core.db.tables import AgentStep, Incident, IncidentEvent, IncidentStreamEvent
@@ -136,6 +137,17 @@ def stream_url(migrated: Database) -> Iterator[str]:
         yield url
 
 
+def _viewer_headers() -> dict[str, str]:
+    token = create_access_token(
+        user_id=new_id(),
+        email="viewer@datapulse.local",
+        display_name="Test Viewer",
+        role="viewer",
+        secret="test-secret",
+    )
+    return {"Authorization": f"Bearer {token}"}
+
+
 def _create_incident(engine: Engine, *, title: str = "Orders incident") -> UUID:
     with Session(engine) as session, session.begin():
         incident = Incident(
@@ -156,7 +168,7 @@ def test_stream_returns_404_for_missing_incident_and_422_for_bad_cursor(
     inc_id = _create_incident(api_engine)
 
     async def _run() -> None:
-        async with httpx.AsyncClient(base_url=stream_url) as client:
+        async with httpx.AsyncClient(base_url=stream_url, headers=_viewer_headers()) as client:
             missing = await client.get(f"/api/v1/incidents/{new_id()}/stream")
             assert missing.status_code == 404
             assert missing.json()["code"] == "not_found"
@@ -218,7 +230,7 @@ def test_stream_projects_safe_hypothesis_fields_on_publish_and_replay(
 
     async def _run() -> None:
         async with (
-            httpx.AsyncClient(base_url=stream_url) as client,
+            httpx.AsyncClient(base_url=stream_url, headers=_viewer_headers()) as client,
             client.stream("GET", f"/api/v1/incidents/{incident_id}/stream") as response,
         ):
             assert response.status_code == 200
@@ -277,7 +289,7 @@ def test_stream_delivers_live_steps_before_completion_in_order_and_isolates_inci
 
     async def _run() -> None:
         async with (
-            httpx.AsyncClient(base_url=stream_url) as client,
+            httpx.AsyncClient(base_url=stream_url, headers=_viewer_headers()) as client,
             client.stream("GET", f"/api/v1/incidents/{incident_a}/stream") as response,
         ):
             assert response.status_code == 200
@@ -391,7 +403,7 @@ def test_stream_disconnect_and_reconnect_with_last_event_id_preserves_order_with
         rec.output = {"content": "Step 1 reasoning", "tool_calls": []}
 
     async def _run() -> None:
-        async with httpx.AsyncClient(base_url=stream_url) as client:
+        async with httpx.AsyncClient(base_url=stream_url, headers=_viewer_headers()) as client:
             seen_first: list[ParsedSse] = []
             async with client.stream("GET", f"/api/v1/incidents/{incident_id}/stream") as resp1:
                 assert resp1.status_code == 200
@@ -507,7 +519,7 @@ def test_stream_delivers_out_of_order_committed_step_on_reconnect_without_duplic
             )
 
         async def _run() -> None:
-            async with httpx.AsyncClient(base_url=stream_url) as client:
+            async with httpx.AsyncClient(base_url=stream_url, headers=_viewer_headers()) as client:
                 # Client receives the committed larger-UUID step and disconnects.
                 async with client.stream("GET", f"/api/v1/incidents/{incident_id}/stream") as resp1:
                     assert resp1.status_code == 200
@@ -573,7 +585,7 @@ def test_stream_releases_db_connection_on_single_connection_pool(
 
             async def _run() -> None:
                 async with (
-                    httpx.AsyncClient(base_url=base_url) as client,
+                    httpx.AsyncClient(base_url=base_url, headers=_viewer_headers()) as client,
                     client.stream("GET", f"/api/v1/incidents/{incident_id}/stream") as resp,
                 ):
                     assert resp.status_code == 200
@@ -659,7 +671,7 @@ def test_stream_excludes_sensitive_prompt_args_and_model_text_while_keeping_mask
 
     async def _run() -> None:
         async with (
-            httpx.AsyncClient(base_url=stream_url) as client,
+            httpx.AsyncClient(base_url=stream_url, headers=_viewer_headers()) as client,
             client.stream("GET", f"/api/v1/incidents/{incident_id}/stream") as resp,
         ):
             assert resp.status_code == 200

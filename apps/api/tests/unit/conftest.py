@@ -6,9 +6,11 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from datapulse_api.auth import UserRole, create_access_token
 from datapulse_api.health import HealthCheck
 from datapulse_api.main import create_app
 from datapulse_api.routers.sql_assistant import SqlAssistantRunner
+from datapulse_core.ids import new_id
 from datapulse_core.settings import Settings
 
 # Nothing listens on port 1, so connections fail immediately.
@@ -57,9 +59,20 @@ def client_for(settings: Settings) -> Iterator[Callable[..., TestClient]]:
         health_checks: list[HealthCheck] | None = None,
         app: FastAPI | None = None,
         sql_agent: SqlAssistantRunner | None = None,
+        role: UserRole | None = "admin",
     ) -> TestClient:
         application = app or create_app(settings, health_checks=health_checks, sql_agent=sql_agent)
-        client = TestClient(application, raise_server_exceptions=False)
+        headers: dict[str, str] = {}
+        if role is not None:
+            token = create_access_token(
+                user_id=new_id(),
+                email=f"{role}@datapulse.local",
+                display_name=f"Test {role}",
+                role=role,
+                secret=settings.jwt_secret.get_secret_value(),
+            )
+            headers["Authorization"] = f"Bearer {token}"
+        client = TestClient(application, raise_server_exceptions=False, headers=headers)
         client.__enter__()
         clients.append(client)
         return client

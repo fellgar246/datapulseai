@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import Engine
 from sqlalchemy.orm import Session
 
+from datapulse_api.auth import create_access_token
 from datapulse_api.main import create_app
 from datapulse_core.db.tables import Incident
 from datapulse_core.ids import new_id
@@ -52,7 +53,17 @@ def api_client(migrated: Database) -> Iterator[tuple[TestClient, RecordingQueue]
             "jwt_secret": "test-secret",
         }
     )
-    with TestClient(create_app(settings, health_checks=[], task_queue=queue)) as client:
+    token = create_access_token(
+        user_id=new_id(),
+        email="engineer@datapulse.local",
+        display_name="Test Engineer",
+        role="engineer",
+        secret=settings.jwt_secret.get_secret_value(),
+    )
+    with TestClient(
+        create_app(settings, health_checks=[], task_queue=queue),
+        headers={"Authorization": f"Bearer {token}"},
+    ) as client:
         yield client, queue
 
 

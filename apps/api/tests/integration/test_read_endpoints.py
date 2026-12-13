@@ -11,6 +11,7 @@ from alembic import command
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
+from datapulse_api.auth import create_access_token
 from datapulse_api.main import create_app
 from datapulse_api.pagination import encode_cursor
 from datapulse_core.db.tables import (
@@ -64,7 +65,17 @@ def read_api(database: Database) -> Iterator[tuple[TestClient, ReadData]]:
                 "jwt_secret": "test-secret",
             }
         )
-        with TestClient(create_app(settings, health_checks=[])) as client:
+        token = create_access_token(
+            user_id=new_id(),
+            email="viewer@datapulse.local",
+            display_name="Test Viewer",
+            role="viewer",
+            secret=settings.jwt_secret.get_secret_value(),
+        )
+        with TestClient(
+            create_app(settings, health_checks=[]),
+            headers={"Authorization": f"Bearer {token}"},
+        ) as client:
             yield client, data
     finally:
         engine.dispose()
