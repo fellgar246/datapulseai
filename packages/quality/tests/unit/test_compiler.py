@@ -138,5 +138,7 @@ def test_quoted_names_and_sample_columns_that_match_result_labels(tmp_path: Path
 
 
 def test_rejects_unsupported_dialects() -> None:
-    with pytest.raises(InvalidInputError, match="dialect 'athena'"):
-        compile_rule(DATASET, CASES[0][0], dialect="athena")
+    compiled = compile_rule(DATASET, CASES[0][0], dialect="athena")
+    assert "order_id" in compiled.sql
+    with pytest.raises(InvalidInputError, match="dialect 'snowflake'"):
+        compile_rule(DATASET, CASES[0][0], dialect="snowflake")
