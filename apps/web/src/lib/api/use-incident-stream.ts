@@ -173,3 +173,54 @@ export function useIncidentStream({
 
   return { events, connected, disconnectedError, lastEventId };
 }
+
+const INCIDENT_CHANGING_EVENTS: ReadonlySet<string> = new Set([
+  "incident.status_changed",
+  "agent.hypothesis",
+  "plan.proposed",
+  "plan.executed",
+]);
+
+/**
+ * Whether a stream event means the incident itself changed (status, hypothesis or plans),
+ * so its detail should be fetched again. Plain agent steps do not, except the final
+ * hypothesis step that closes an agent run.
+ */
+export function changesIncident(message: IncidentStreamMessage): boolean {
+  if (INCIDENT_CHANGING_EVENTS.has(message.event)) return true;
+  return message.event === "agent.step" && message.payload.step_type === "hypothesis";
+}
+
+/**
+ * Call `refetch` once for each burst of new stream events that change the incident.
+ * Events already handled are skipped, and bursts within `debounceMs` share one refetch.
+ */
+export function useRefetchOnIncidentChange(
+  events: IncidentStreamMessage[],
+  refetch: () => void,
+  debounceMs = 250
+): void {
+  const handled = React.useRef(0);
+  const pending = React.useRef<number | null>(null);
+  const refetchRef = React.useRef(refetch);
+  refetchRef.current = refetch;
+
+  React.useEffect(() => {
+    // The stream only appends, so anything past `handled` is new.
+    if (events.length < handled.current) handled.current = 0;
+    const fresh = events.slice(handled.current);
+    handled.current = events.length;
+    if (pending.current !== null || !fresh.some(changesIncident)) return;
+    pending.current = window.setTimeout(() => {
+      pending.current = null;
+      refetchRef.current();
+    }, debounceMs);
+  }, [events, debounceMs]);
+
+  React.useEffect(
+    () => () => {
+      if (pending.current !== null) window.clearTimeout(pending.current);
+    },
+    []
+  );
+}

@@ -122,6 +122,11 @@ export function ApprovalBox({
               <span>Request changes</span>
             </label>
           </div>
+          {!dryRunPassed && !alreadyVoted && (
+            <p className="w-full text-caption text-muted-foreground">
+              Approve is available once the sandbox dry-run passes.
+            </p>
+          )}
           <Button
             type="button"
             disabled={!canSubmit}

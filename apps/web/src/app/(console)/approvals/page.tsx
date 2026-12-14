@@ -9,40 +9,9 @@ import {
   type PlanQueueItem,
   type PlanReviewData,
 } from "@/components/datapulse/approvals";
-import type { MetricDiff } from "@/components/datapulse/dry-run-summary";
 import type { DomainStatus } from "@/components/datapulse/status-badge";
 import { ApiProblemError, useAuth, type PlanDetail } from "@/lib/api";
-
-function parseDryRun(raw: Record<string, unknown> | null): PlanReviewData["dryRun"] {
-  if (!raw) return null;
-  const diffs: MetricDiff[] = [];
-  const sampleDiff = Array.isArray(raw.sample_diff) ? raw.sample_diff : [];
-  for (const entry of sampleDiff) {
-    const rec = entry as Record<string, unknown>;
-    const table = typeof rec.table === "string" ? rec.table : "table";
-    const before = rec.metrics_before as Record<string, { avg?: number | null }> | undefined;
-    const after = rec.metrics_after as Record<string, { avg?: number | null }> | undefined;
-    if (before && after) {
-      for (const col of Object.keys(before)) {
-        diffs.push({
-          name: `${table}.${col} (avg)`,
-          before: String(before[col]?.avg ?? "—"),
-          after: String(after[col]?.avg ?? "—"),
-        });
-      }
-    }
-  }
-  const failingAfter = typeof raw.failing_checks_after === "number" ? raw.failing_checks_after : 0;
-  const failingBefore =
-    typeof raw.failing_checks_before === "number" ? raw.failing_checks_before : 0;
-  return {
-    passed: Boolean(raw.passed),
-    rowsAffected: typeof raw.rows_affected === "number" ? raw.rows_affected : 0,
-    passedChecks: Math.max(0, failingBefore - failingAfter),
-    failedChecks: failingAfter,
-    metricDiffs: diffs,
-  };
-}
+import { incidentNumberForPlan, parseDryRun } from "@/lib/approvals";
 
 function toReviewData(plan: PlanDetail, incidentNumber: number): PlanReviewData {
   return {
@@ -110,7 +79,10 @@ function ApprovalsContainer() {
       const activeId = requestedPlanId ?? items[0]?.id ?? null;
       if (activeId) {
         const plan = await client.getPlan(activeId);
-        setSelectedPlan(toReviewData(plan, incNumberByPlan.get(activeId) ?? 0));
+        const incidentNumber = await incidentNumberForPlan(plan, incNumberByPlan, (id) =>
+          client.getIncident(id)
+        );
+        setSelectedPlan(toReviewData(plan, incidentNumber));
       } else {
         setSelectedPlan(null);
       }

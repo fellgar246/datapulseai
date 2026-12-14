@@ -14,16 +14,26 @@ from datapulse_core.db.tables import Incident
 from datapulse_core.errors import InvalidInputError, InvalidTransitionError, NotFoundError
 from datapulse_core.incidents.service import IncidentService
 from datapulse_core.interfaces import TaskQueue
-from datapulse_core.queue.arq import INVESTIGATE_INCIDENT_TASK, TRIAGE_INCIDENT_TASK, ArqTaskQueue
+from datapulse_core.queue.arq import (
+    EXECUTE_PLAN_TASK,
+    INVESTIGATE_INCIDENT_TASK,
+    PROPOSE_REMEDIATION_TASK,
+    TRIAGE_INCIDENT_TASK,
+    ArqTaskQueue,
+)
 from datapulse_core.settings import Settings
+from datapulse_worker.execution import execute_remediation_plan
 from datapulse_worker.rca import investigate_incident
+from datapulse_worker.remediation import RemediationEscalation, propose_remediation
 from datapulse_worker.triage import triage_incident
 
 __all__ = [
     "InvestigationReport",
     "dispatch_task",
     "enqueue_investigation",
+    "handle_execute_plan",
     "handle_investigate_incident",
+    "handle_propose_remediation",
     "handle_triage_incident",
     "run_investigation",
 ]
@@ -39,16 +49,32 @@ class InvestigationReport(BaseModel):
     rca: RCAResult | None = None
 
 
-def _parse_incident_id(payload: Mapping[str, Any]) -> UUID:
-    raw = payload.get("incident_id")
+def _parse_uuid(payload: Mapping[str, Any], key: str) -> UUID:
+    raw = payload.get(key)
     if not isinstance(raw, str):
-        raise InvalidInputError("task payload must contain an incident_id string")
+        raise InvalidInputError(f"task payload must contain a {key} string")
     try:
         return UUID(raw)
     except ValueError as exc:
-        raise InvalidInputError(
-            "invalid incident_id in task payload", context={"incident_id": raw}
-        ) from exc
+        raise InvalidInputError(f"invalid {key} in task payload", context={key: raw}) from exc
+
+
+def _parse_incident_id(payload: Mapping[str, Any]) -> UUID:
+    return _parse_uuid(payload, "incident_id")
+
+
+async def _enqueue_followup(
+    queue: TaskQueue,
+    task_name: str,
+    payload: Mapping[str, Any],
+    *,
+    job_id: str | None,
+    suffix: str,
+) -> str:
+    """Enqueue the next pipeline step once per job, so a retried job does not repeat it."""
+    if job_id is not None and isinstance(queue, ArqTaskQueue):
+        return await queue.enqueue_once(task_name, payload, f"{job_id}:{suffix}")
+    return await queue.enqueue(task_name, payload)
 
 
 async def handle_triage_incident(
@@ -59,13 +85,13 @@ async def handle_triage_incident(
     decision = await asyncio.to_thread(triage_incident, settings, incident_id)
     next_task_id: str | None = None
     if decision.decision == "investigate":
-        followup = {"incident_id": str(incident_id)}
-        if job_id is not None and isinstance(queue, ArqTaskQueue):
-            next_task_id = await queue.enqueue_once(
-                INVESTIGATE_INCIDENT_TASK, followup, f"{job_id}:rca"
-            )
-        else:
-            next_task_id = await queue.enqueue(INVESTIGATE_INCIDENT_TASK, followup)
+        next_task_id = await _enqueue_followup(
+            queue,
+            INVESTIGATE_INCIDENT_TASK,
+            {"incident_id": str(incident_id)},
+            job_id=job_id,
+            suffix="rca",
+        )
     return {
         "incident_id": str(incident_id),
         "decision": decision.model_dump(mode="json"),
@@ -74,10 +100,12 @@ async def handle_triage_incident(
 
 
 async def handle_investigate_incident(
-    settings: Settings, queue: TaskQueue, payload: Mapping[str, Any]
+    settings: Settings, queue: TaskQueue, payload: Mapping[str, Any], *, job_id: str | None = None
 ) -> dict[str, Any]:
-    """Run RCA on an incident, transitioning `rejected` or `rolled_back` to `investigating`."""
-    del queue
+    """Run RCA on an incident and enqueue remediation when the hypothesis is accepted.
+
+    `rejected` or `rolled_back` incidents are moved back to `investigating` first.
+    """
     incident_id = _parse_incident_id(payload)
 
     def run() -> RCAResult:
@@ -85,7 +113,57 @@ async def handle_investigate_incident(
         return investigate_incident(settings, incident_id)
 
     result = await asyncio.to_thread(run)
-    return result.model_dump(mode="json")
+    next_task_id: str | None = None
+    if result.outcome == "accepted":
+        next_task_id = await _enqueue_followup(
+            queue,
+            PROPOSE_REMEDIATION_TASK,
+            {"incident_id": str(incident_id)},
+            job_id=job_id,
+            suffix="remediation",
+        )
+    return result.model_dump(mode="json") | {"next_task_id": next_task_id}
+
+
+async def handle_propose_remediation(
+    settings: Settings, queue: TaskQueue, payload: Mapping[str, Any]
+) -> dict[str, Any]:
+    """Propose a remediation plan for an investigated incident and dry-run it in the sandbox."""
+    del queue
+    incident_id = _parse_incident_id(payload)
+    outcome = await asyncio.to_thread(propose_remediation, settings, incident_id)
+    if isinstance(outcome, RemediationEscalation):
+        return {
+            "incident_id": str(outcome.incident_id),
+            "escalated": True,
+            "reason": outcome.reason,
+            "problems": list(outcome.problems),
+        }
+    return {
+        "incident_id": str(outcome.incident_id),
+        "plan_id": str(outcome.plan_id),
+        "plan_number": outcome.plan_number,
+        "action": outcome.action,
+        "proposed": outcome.proposed,
+        "dry_run": outcome.dry_run.model_dump(mode="json"),
+    }
+
+
+async def handle_execute_plan(
+    settings: Settings, queue: TaskQueue, payload: Mapping[str, Any]
+) -> dict[str, Any]:
+    """Execute an approved plan once its approval quorum is reached."""
+    del queue
+    plan_id = _parse_uuid(payload, "plan_id")
+    report = await asyncio.to_thread(execute_remediation_plan, settings, plan_id)
+    return {
+        "plan_id": str(report.plan_id),
+        "incident_id": str(report.incident_id),
+        "outcome": report.outcome,
+        "incident_status": report.incident_status,
+        "failing_checks_after": report.failing_checks_after,
+        "error": report.error,
+    }
 
 
 async def dispatch_task(
@@ -100,7 +178,11 @@ async def dispatch_task(
     if task_name == TRIAGE_INCIDENT_TASK:
         return await handle_triage_incident(settings, queue, payload, job_id=job_id)
     if task_name == INVESTIGATE_INCIDENT_TASK:
-        return await handle_investigate_incident(settings, queue, payload)
+        return await handle_investigate_incident(settings, queue, payload, job_id=job_id)
+    if task_name == PROPOSE_REMEDIATION_TASK:
+        return await handle_propose_remediation(settings, queue, payload)
+    if task_name == EXECUTE_PLAN_TASK:
+        return await handle_execute_plan(settings, queue, payload)
     raise NotFoundError("unknown worker task", context={"task_name": task_name})
 
 

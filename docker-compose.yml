@@ -181,6 +181,9 @@ services:
       start_period: 15s
     restart: unless-stopped
 
+  # Placeholder for a dedicated executor process. Sandbox dry-runs and approved
+  # plans (`execute_plan`) are consumed today by the worker
+  # (`python -m datapulse_worker.main`), which uses the executor's database role.
   executor:
     build:
       context: .

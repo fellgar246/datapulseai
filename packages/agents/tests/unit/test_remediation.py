@@ -10,7 +10,12 @@ from pydantic import ValidationError
 from datapulse_agents.remediation.policy import classify_risk, requires_approvers_for
 from datapulse_agents.remediation.prompts import (
     PROPOSE_PLAN_TOOL,
+    InvalidPlanDraftError,
+    InvalidPlanSqlError,
+    build_plan_retry_message,
     build_remediation_request,
+    find_invalid_sql_statements,
+    load_prompt,
     parse_plan_draft,
 )
 from datapulse_core.errors import DependencyUnavailableError
@@ -158,6 +163,96 @@ def test_parse_plan_draft_requires_non_empty_statements_and_rollback(
         parse_plan_draft(call)
 
 
+def _plan_call(action: str, statements: list[str]) -> ToolCall:
+    return ToolCall(
+        id="toolu_sql",
+        name=PROPOSE_PLAN_TOOL,
+        arguments={
+            "action": action,
+            "target_nodes": ["raw.products"],
+            "statements": statements,
+            "rollback": ["Restore raw.products from the pre-execution snapshot"],
+            "rationale": "Duplicate product rows were ingested twice.",
+        },
+    )
+
+
+@pytest.mark.parametrize("action", ["sql_patch", "backfill", "quarantine"])
+def test_parse_plan_draft_rejects_prose_statements_for_sql_actions(action: str) -> None:
+    # The exact kind of statement gpt-5.4-mini produced during the live demo.
+    prose = "Dry-run a deduplication patch on raw.products, keeping the latest row per product_id"
+    with pytest.raises(InvalidPlanSqlError) as excinfo:
+        parse_plan_draft(_plan_call(action, [prose]))
+    assert excinfo.value.problems
+    assert "statement 1" in excinfo.value.problems[0]
+    assert isinstance(excinfo.value, DependencyUnavailableError)
+
+
+def test_parse_plan_draft_accepts_sql_statements_for_sql_actions() -> None:
+    draft = parse_plan_draft(
+        _plan_call(
+            "sql_patch",
+            [
+                "DELETE FROM raw.products WHERE rowid NOT IN "
+                "(SELECT MIN(rowid) FROM raw.products GROUP BY product_id)",
+                "UPDATE raw.products SET price = price / 100 WHERE price > 10000;",
+            ],
+        )
+    )
+    assert len(draft.statements) == 2
+
+
+def test_parse_plan_draft_allows_prose_for_operational_actions() -> None:
+    draft = parse_plan_draft(_plan_call("notify_owner", ["Notify the payments team"]))
+    assert draft.action == "notify_owner"
+
+
+def test_find_invalid_sql_statements_flags_only_the_bad_items() -> None:
+    problems = find_invalid_sql_statements(
+        [
+            "DELETE FROM raw.products WHERE product_id IS NULL",
+            "Deduplicate raw.products keeping the latest row",
+            "BEGIN TRANSACTION",
+            "   ;",
+        ],
+        dialect="duckdb",
+    )
+    assert [p.split(" ", 2)[1] for p in problems] == ["2", "3", "4"]
+
+
+def test_plan_retry_message_returns_the_problems_as_a_tool_error() -> None:
+    error = InvalidPlanSqlError("sql_patch", ["statement 1 is not valid duckdb SQL"])
+    message = build_plan_retry_message("toolu_sql", error)
+    assert message.role == "user"
+    assert isinstance(message.content, list)
+    block = message.content[0]
+    assert block["type"] == "tool_result"
+    assert block["tool_use_id"] == "toolu_sql"
+    assert "statement 1 is not valid duckdb SQL" in block["content"]
+    assert "executable SQL statement" in block["content"]
+
+
+def test_parse_plan_draft_rejects_unqualified_target_nodes_with_a_reason() -> None:
+    # gpt-5.4-mini proposed `stg_products` during the end-to-end check.
+    call = _plan_call("sql_patch", ["DELETE FROM raw.products WHERE product_id IS NULL"])
+    call = call.model_copy(
+        update={"arguments": call.arguments | {"target_nodes": ["raw.products", "stg_products"]}}
+    )
+    with pytest.raises(InvalidPlanDraftError) as excinfo:
+        parse_plan_draft(call)
+    assert not isinstance(excinfo.value, InvalidPlanSqlError)
+    assert excinfo.value.problems[0].startswith("target_nodes.1:")
+    retry = build_plan_retry_message(call.id, excinfo.value)
+    assert isinstance(retry.content, list)
+    assert "target_nodes.1" in retry.content[0]["content"]
+
+
+def test_system_prompt_requires_sql_statements_for_sql_actions() -> None:
+    prompt = load_prompt("system")
+    assert "Never put a description" in prompt
+    assert "`sql_patch`, `backfill` and `quarantine`" in prompt
+
+
 def test_build_remediation_request_embeds_hypothesis_and_runbooks() -> None:
     req = build_remediation_request(
         "claude-sonnet-4-6",
@@ -172,6 +267,7 @@ def test_build_remediation_request_embeds_hypothesis_and_runbooks() -> None:
     assert "staging.stg_payments" in user_text
     assert "<runbook_context>" in user_text
     assert "divide amount by 100" in user_text
+    assert "dialect is `duckdb`" in user_text
 
 
 def test_scenario_category_action_mapping_covers_at_least_80_percent() -> None:
