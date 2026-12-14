@@ -132,17 +132,24 @@ data-pulse-ai/
 
 ## Getting started
 
-### Run the 48-tick demo
+### Run the demo
 
-With Docker Compose running, execute:
+With Docker running, execute:
 
 ```bash
 make demo
 ```
 
-The demo creates `.env` if needed, starts the `core` services in the `datapulse-demo` Compose project, applies the migrations, and simulates 48 ticks with all seven scenarios. It materializes `raw`, `staging` and `marts` in a single Dagster run tagged with tick `47`, using the fan-out revision for that tick. The script verifies the tick count, all seven mutations in `sim.fault_log`, and a populated `marts.daily_revenue` after `dbt build`. It prints the Dagster and API URLs when the checks pass.
+`make demo` runs `scripts/demo.sh`, which:
 
-Each invocation uses a fresh warehouse and Dagster history inside the demo project. The simulator tick sensor starts stopped in this project because the script triggers the run directly. To stop the demo, run `docker compose --project-name datapulse-demo --profile core down`.
+1. creates `.env` from `.env.example` if it does not exist;
+2. builds and starts the `full` profile (set `PROFILE=core` to skip OpenTelemetry, Prometheus, Grafana and Langfuse);
+3. applies the migrations with the one-shot `migrate` service;
+4. waits for the API's `/readyz`, then seeds the five demo users inside the API container;
+5. signs in as `engineer@datapulse.local`, activates the `schema_drift_amount` scenario (set `DEMO_SCENARIO` to pick another) and advances the simulator six ticks, so the first incident shows up;
+6. prints the API, Dagster, Grafana and Langfuse URLs.
+
+The stack runs in the `datapulse` Compose project; set `COMPOSE_PROJECT_NAME` to use another one, and the `DATAPULSE_*_PORT` variables if a port is taken. The web console is not part of Compose: start it with `pnpm install && pnpm dev` in `apps/web` and open http://127.0.0.1:3001. To stop the demo, run `docker compose --profile full down`.
 
 ### Install the development workspace
 
@@ -197,7 +204,7 @@ The API runs on http://127.0.0.1:8000 with interactive docs at `/docs`; `GET /re
 
 The simulated payments API (`sim-payments-api`) listens on http://127.0.0.1:8100; see the [simulator README](packages/simulator/README.md#publishing) for its endpoint and how to make it slow or flaky.
 
-Compose publishes services on `127.0.0.1`. If a port is in use, set `DATAPULSE_POSTGRES_PORT`, `DATAPULSE_REDIS_PORT`, `DATAPULSE_SIM_API_PORT`, `DATAPULSE_API_PORT` or `DATAPULSE_DAGSTER_PORT` in `.env`. Update any host-side connection URLs to match. Roles and passwords are created only when the data volume is empty; after changing them, reset the volume with `docker compose --profile core down -v`.
+Compose publishes services on `127.0.0.1`. If a port is in use, set `DATAPULSE_POSTGRES_PORT`, `DATAPULSE_REDIS_PORT`, `DATAPULSE_SIM_API_PORT`, `DATAPULSE_API_PORT` or `DATAPULSE_DAGSTER_PORT` in `.env` (and, for the `full` profile, `DATAPULSE_PROMETHEUS_PORT`, `DATAPULSE_GRAFANA_PORT`, `DATAPULSE_LANGFUSE_PORT`, `DATAPULSE_OTEL_GRPC_PORT`, `DATAPULSE_OTEL_HTTP_PORT` or `DATAPULSE_OTEL_METRICS_PORT`). Update any host-side connection URLs to match. Roles and passwords are created only when the data volume is empty; after changing them, reset the volume with `docker compose --profile core down -v`.
 
 ### ShopFlow ingestion and transformations with Dagster
 

@@ -83,7 +83,7 @@ dagster: ## Run the ShopFlow Dagster UI and daemon on http://127.0.0.1:3000
 	cp pipelines/dagster_shopflow/dagster.yaml data/dagster/dagster.yaml
 	DAGSTER_HOME="$(CURDIR)/data/dagster" $(UV) dagster dev -m datapulse_dagster_shopflow.definitions
 
-demo: ## Start the local stack and run the 48-tick ShopFlow demo
+demo: ## Start the full local stack, migrate, seed users and open a first incident
 	bash scripts/demo.sh
 
 aws-up: ## Scale up the AWS demo ECS services (desired_count=1)

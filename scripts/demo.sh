@@ -2,15 +2,30 @@
 set -euo pipefail
 
 # One-command DataPulse AI demo bootstrap (supports PROFILE=full or PROFILE=core).
+# Set COMPOSE_PROJECT_NAME to run it in a Compose project other than `datapulse`.
+cd "$(dirname "$0")/.."
+
 PROFILE="${PROFILE:-full}"
-API_URL="${DATAPULSE_API_URL:-http://127.0.0.1:${DATAPULSE_API_PORT:-8000}}"
 SCENARIO="${DEMO_SCENARIO:-schema_drift_amount}"
+
+if [ ! -f .env ]; then
+  echo "==> Creating .env from .env.example..."
+  cp .env.example .env
+fi
 
 echo "==> Starting DataPulse AI stack (profile=${PROFILE})..."
 docker compose --profile "${PROFILE}" up -d --build
 
+# Host address of a published service port, read from Compose so port overrides
+# in `.env` or the shell are honored.
+published() {
+  docker compose --profile "${PROFILE}" port "$1" "$2"
+}
+API_URL="${DATAPULSE_API_URL:-http://$(published api 8000)}"
+
 echo "==> Running database migrations..."
-docker compose --profile tools run --rm migrate
+# Postgres belongs to the core/full profiles, so enable it alongside `tools`.
+docker compose --profile "${PROFILE}" --profile tools run --rm migrate
 
 echo "==> Waiting for API readiness at ${API_URL}/readyz..."
 for i in $(seq 1 60); do
@@ -26,7 +41,9 @@ for i in $(seq 1 60); do
 done
 
 echo "==> Seeding demo users..."
-uv run --frozen python scripts/seed_users.py
+# Run inside the API container so it uses the stack's own database URL, whatever
+# host port Postgres is published on.
+docker compose --profile "${PROFILE}" exec -T api python - < scripts/seed_users.py
 
 echo "==> Signing in as engineer to trigger first simulated incident (${SCENARIO})..."
 TOKEN="$(
@@ -50,6 +67,8 @@ echo ""
 echo "DataPulse AI demo is ready (profile=${PROFILE}):"
 echo "  API:      ${API_URL}/docs"
 if [ "${PROFILE}" = "full" ]; then
-  echo "  Console:  http://127.0.0.1:${DATAPULSE_WEB_PORT:-3001}"
-  echo "  Grafana:  http://127.0.0.1:${DATAPULSE_GRAFANA_PORT:-3002}"
+  echo "  Grafana:  http://$(published grafana 3000)"
+  echo "  Langfuse: http://$(published langfuse 3000)"
 fi
+echo "  Dagster:  http://$(published dagster 3000)"
+echo "  Console:  run \`pnpm dev\` in apps/web, then open http://127.0.0.1:3001"

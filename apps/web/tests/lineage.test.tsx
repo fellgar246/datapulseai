@@ -7,6 +7,7 @@ import {
   type LineageGraphEdge,
   type LineageGraphNode,
 } from "@/components/datapulse/lineage";
+import { buildLineageGraphParams } from "@/lib/lineage";
 
 const NODES: LineageGraphNode[] = [
   {
@@ -98,5 +99,17 @@ describe("LineageExplorerView (UI-LIN-01 to UI-LIN-07)", () => {
     expect(
       results.violations.filter((v) => v.impact === "serious" || v.impact === "critical")
     ).toEqual([]);
+  });
+});
+
+describe("buildLineageGraphParams", () => {
+  it("requests the whole graph without a depth when there is no root", () => {
+    expect(buildLineageGraphParams(null, 2).toString()).toBe("");
+  });
+
+  it("sends the root and its depth together", () => {
+    const params = buildLineageGraphParams("raw.orders", 3);
+    expect(params.get("root")).toBe("raw.orders");
+    expect(params.get("depth")).toBe("3");
   });
 });

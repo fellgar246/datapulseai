@@ -3,8 +3,18 @@ name = "datapulse-executor"
 version = "0.1.0"
 description = "Sandboxed execution, verification and rollback of approved remediation plans."
 requires-python = ">=3.12,<3.13"
-dependencies = []
+dependencies = [
+    "datapulse-core",
+    "datapulse-quality",
+    "pydantic>=2.14.4",
+    "sqlalchemy>=2.1.9",
+    "sqlglot>=30.38.0",
+]
 
 [build-system]
 requires = ["uv_build>=0.9,<0.10"]
 build-backend = "uv_build"
+
+[tool.uv.sources]
+datapulse-core = { workspace = true }
+datapulse-quality = { workspace = true }

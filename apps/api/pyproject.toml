@@ -7,6 +7,7 @@ dependencies = [
     "datapulse-agents",
     "datapulse-core",
     "datapulse-lineage",
+    "datapulse-quality",
     "datapulse-simulator",
     "fastapi>=0.165.0",
     "redis>=8.2.0",
@@ -21,4 +22,5 @@ build-backend = "uv_build"
 datapulse-agents = { workspace = true }
 datapulse-core = { workspace = true }
 datapulse-lineage = { workspace = true }
+datapulse-quality = { workspace = true }
 datapulse-simulator = { workspace = true }

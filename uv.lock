@@ -373,6 +373,7 @@ dependencies = [
     { name = "datapulse-core" },
     { name = "datapulse-lineage" },
     { name = "datapulse-profiling" },
+    { name = "datapulse-rag" },
     { name = "httpx" },
     { name = "langgraph" },
     { name = "pydantic" },
@@ -385,6 +386,7 @@ requires-dist = [
     { name = "datapulse-core", editable = "packages/core" },
     { name = "datapulse-lineage", editable = "packages/lineage" },
     { name = "datapulse-profiling", editable = "packages/profiling" },
+    { name = "datapulse-rag", editable = "packages/rag" },
     { name = "httpx", specifier = ">=0.29.0" },
     { name = "langgraph", specifier = ">=0.3.0" },
     { name = "pydantic", specifier = ">=2.14.4" },
@@ -480,6 +482,7 @@ dependencies = [
     { name = "datapulse-agents" },
     { name = "datapulse-core" },
     { name = "datapulse-lineage" },
+    { name = "datapulse-quality" },
     { name = "datapulse-simulator" },
     { name = "fastapi" },
     { name = "redis" },
@@ -491,6 +494,7 @@ requires-dist = [
     { name = "datapulse-agents", editable = "packages/agents" },
     { name = "datapulse-core", editable = "packages/core" },
     { name = "datapulse-lineage", editable = "packages/lineage" },
+    { name = "datapulse-quality", editable = "packages/quality" },
     { name = "datapulse-simulator", editable = "packages/simulator" },
     { name = "fastapi", specifier = ">=0.165.0" },
     { name = "redis", specifier = ">=8.2.0" },
@@ -573,6 +577,22 @@ requires-dist = [
 name = "datapulse-executor"
 version = "0.1.0"
 source = { editable = "packages/executor" }
+dependencies = [
+    { name = "datapulse-core" },
+    { name = "datapulse-quality" },
+    { name = "pydantic" },
+    { name = "sqlalchemy" },
+    { name = "sqlglot" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "datapulse-core", editable = "packages/core" },
+    { name = "datapulse-quality", editable = "packages/quality" },
+    { name = "pydantic", specifier = ">=2.14.4" },
+    { name = "sqlalchemy", specifier = ">=2.1.9" },
+    { name = "sqlglot", specifier = ">=30.38.0" },
+]
 
 [[package]]
 name = "datapulse-ingestion"
@@ -654,6 +674,18 @@ requires-dist = [
 name = "datapulse-rag"
 version = "0.1.0"
 source = { editable = "packages/rag" }
+dependencies = [
+    { name = "datapulse-core" },
+    { name = "pyyaml" },
+    { name = "sqlalchemy" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "datapulse-core", editable = "packages/core" },
+    { name = "pyyaml", specifier = ">=6.0.4" },
+    { name = "sqlalchemy", specifier = ">=2.1.9" },
+]
 
 [[package]]
 name = "datapulse-simulator"
@@ -687,6 +719,7 @@ source = { editable = "apps/worker" }
 dependencies = [
     { name = "datapulse-agents" },
     { name = "datapulse-core" },
+    { name = "datapulse-rag" },
     { name = "datapulse-simulator" },
     { name = "typer" },
 ]
@@ -695,6 +728,7 @@ dependencies = [
 requires-dist = [
     { name = "datapulse-agents", editable = "packages/agents" },
     { name = "datapulse-core", editable = "packages/core" },
+    { name = "datapulse-rag", editable = "packages/rag" },
     { name = "datapulse-simulator", editable = "packages/simulator" },
     { name = "typer", specifier = ">=0.29.3" },
 ]

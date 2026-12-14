@@ -12,6 +12,7 @@ import {
   type LineageViewMode,
 } from "@/components/datapulse/lineage";
 import { ApiProblemError, useAuth } from "@/lib/api";
+import { buildLineageGraphParams } from "@/lib/lineage";
 
 function LineageContainer() {
   const { client, token } = useAuth();
@@ -37,11 +38,8 @@ function LineageContainer() {
     }
     setError(null);
     try {
-      const params = new URLSearchParams();
-      if (rootParam) params.set("root", rootParam);
-      params.set("depth", String(depthParam));
       const [graph, dsPage] = await Promise.all([
-        client.getLineageGraph(params),
+        client.getLineageGraph(buildLineageGraphParams(rootParam, depthParam)),
         client.listDatasets(),
       ]);
       const dsByNode = new Map(dsPage.items.map((d) => [d.node_id, d]));

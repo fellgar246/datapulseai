@@ -2,9 +2,11 @@
 #
 #   docker compose --profile core up -d   # metadata store, task queue and sources
 #
-# Every service belongs to the `core` profile and is also part of `full`,
-# which later adds observability and the console. Values come from `.env`
-# (copy `.env.example` to get started).
+#   docker compose --profile full up -d   # adds OpenTelemetry, Prometheus, Grafana and Langfuse
+#   docker compose --profile core --profile tools run --rm migrate   # apply the migrations
+#
+# Every `core` service is also part of `full`. The web console runs from
+# `apps/web` on the host. Values come from `.env` (copy `.env.example` to get started).
 
 name: datapulse
 
@@ -210,9 +212,9 @@ services:
     volumes:
       - ./infra/otel/collector.yaml:/etc/otelcol/collector.yaml:ro
     ports:
-      - "127.0.0.1:4317:4317"
-      - "127.0.0.1:4318:4318"
-      - "127.0.0.1:8889:8889"
+      - "127.0.0.1:${DATAPULSE_OTEL_GRPC_PORT:-4317}:4317"
+      - "127.0.0.1:${DATAPULSE_OTEL_HTTP_PORT:-4318}:4318"
+      - "127.0.0.1:${DATAPULSE_OTEL_METRICS_PORT:-8889}:8889"
     restart: unless-stopped
 
   prometheus:
@@ -243,21 +245,47 @@ services:
       - prometheus
     restart: unless-stopped
 
+  # Langfuse runs its own migrations, and some of its tables (such as `datasets`)
+  # clash with the DataPulse metadata schema, so it gets a database of its own.
+  # This one-shot job creates it when missing, which also covers data volumes
+  # initialized before the database existed.
+  langfuse-db:
+    image: pgvector/pgvector:pg16
+    profiles: [full]
+    command:
+      - sh
+      - -ec
+      - |
+        if [ "$$(psql -tAc "SELECT 1 FROM pg_database WHERE datname = 'langfuse'")" != 1 ]; then
+          psql -v ON_ERROR_STOP=1 -c "CREATE DATABASE langfuse"
+        fi
+    environment:
+      PGHOST: postgres
+      PGUSER: datapulse_admin
+      PGDATABASE: datapulse
+      PGPASSWORD: ${DATAPULSE_POSTGRES_PASSWORD:?set DATAPULSE_POSTGRES_PASSWORD in .env}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
   langfuse:
     image: langfuse/langfuse:2
     profiles: [full]
     environment:
-      DATABASE_URL: postgresql://datapulse_admin:${DATAPULSE_POSTGRES_PASSWORD:?set DATAPULSE_POSTGRES_PASSWORD in .env}@postgres:5432/datapulse
+      DATABASE_URL: postgresql://datapulse_admin:${DATAPULSE_POSTGRES_PASSWORD:?set DATAPULSE_POSTGRES_PASSWORD in .env}@postgres:5432/langfuse
       NEXTAUTH_SECRET: ${DATAPULSE_JWT_SECRET:?set DATAPULSE_JWT_SECRET in .env}
       SALT: ${DATAPULSE_LANGFUSE_SALT:-datapulse-local-salt}
       NEXTAUTH_URL: http://127.0.0.1:${DATAPULSE_LANGFUSE_PORT:-3003}
     ports:
       - "127.0.0.1:${DATAPULSE_LANGFUSE_PORT:-3003}:3000"
     depends_on:
-      postgres:
-        condition: service_healthy
+      langfuse-db:
+        condition: service_completed_successfully
     restart: unless-stopped
 
+  # One-shot schema migration. Postgres is in the `core` and `full` profiles, so
+  # enable one of them as well: `docker compose --profile core --profile tools run --rm migrate`.
   migrate:
     <<: *dagster-image
     profiles: [tools]
