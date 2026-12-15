@@ -17,6 +17,7 @@ __all__ = [
     "DEFAULT_QUEUE_NAME",
     "EXECUTE_PLAN_TASK",
     "INVESTIGATE_INCIDENT_TASK",
+    "PROPOSE_REMEDIATION_TASK",
     "TRIAGE_INCIDENT_TASK",
     "ArqTaskQueue",
     "QueuedTask",
@@ -25,6 +26,7 @@ __all__ = [
 DEFAULT_QUEUE_NAME = "datapulse:investigations"
 TRIAGE_INCIDENT_TASK = "triage_incident"
 INVESTIGATE_INCIDENT_TASK = "investigate_incident"
+PROPOSE_REMEDIATION_TASK = "propose_remediation"
 EXECUTE_PLAN_TASK = "execute_plan"
 _GROUP = "investigation-workers"
 _ENQUEUE_ONCE = """

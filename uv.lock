@@ -719,6 +719,7 @@ source = { editable = "apps/worker" }
 dependencies = [
     { name = "datapulse-agents" },
     { name = "datapulse-core" },
+    { name = "datapulse-executor" },
     { name = "datapulse-rag" },
     { name = "datapulse-simulator" },
     { name = "typer" },
@@ -728,6 +729,7 @@ dependencies = [
 requires-dist = [
     { name = "datapulse-agents", editable = "packages/agents" },
     { name = "datapulse-core", editable = "packages/core" },
+    { name = "datapulse-executor", editable = "packages/executor" },
     { name = "datapulse-rag", editable = "packages/rag" },
     { name = "datapulse-simulator", editable = "packages/simulator" },
     { name = "typer", specifier = ">=0.29.3" },

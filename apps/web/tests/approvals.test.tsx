@@ -7,6 +7,8 @@ import {
   type PlanQueueItem,
   type PlanReviewData,
 } from "@/components/datapulse/approvals";
+import { StatusBadge, type DomainStatus } from "@/components/datapulse/status-badge";
+import { incidentNumberForPlan, parseDryRun } from "@/lib/approvals";
 
 const QUEUE: PlanQueueItem[] = [
   {
@@ -41,6 +43,7 @@ const HIGH_RISK_PLAN: PlanReviewData = {
     passedChecks: 6,
     failedChecks: 0,
     metricDiffs: [{ name: "marts.daily_revenue.revenue (avg)", before: "15000", after: "150" }],
+    error: null,
   },
 };
 
@@ -140,6 +143,7 @@ describe("ApprovalsView (UI-APR-01 to UI-APR-09)", () => {
             passedChecks: 5,
             failedChecks: 1,
             metricDiffs: [],
+            error: null,
           },
         }}
         currentUserId="user-2"
@@ -149,5 +153,112 @@ describe("ApprovalsView (UI-APR-01 to UI-APR-09)", () => {
       />
     );
     expect(screen.getByLabelText("Approve")).toBeDisabled();
+  });
+
+  it("shows a failed dry-run with its error instead of a green check", () => {
+    render(
+      <ApprovalsView
+        queue={QUEUE}
+        selectedPlan={{
+          ...HIGH_RISK_PLAN,
+          dryRun: {
+            passed: false,
+            rowsAffected: 0,
+            passedChecks: 0,
+            failedChecks: 0,
+            metricDiffs: [],
+            error: "invalid SQL statement in remediation plan: Invalid expression",
+          },
+        }}
+        currentUserId="user-2"
+        canApprove
+        onSelectPlan={vi.fn()}
+        onSubmitDecision={vi.fn()}
+      />
+    );
+
+    expect(screen.getByText(/Failed · 0 passed · 0 failed/)).toBeInTheDocument();
+    expect(screen.queryByText(/^Passed/)).not.toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "invalid SQL statement in remediation plan: Invalid expression"
+    );
+    expect(screen.getByLabelText("Approve")).toBeDisabled();
+  });
+
+  it("keeps Approve disabled until the dry-run has run", () => {
+    render(
+      <ApprovalsView
+        queue={QUEUE}
+        selectedPlan={{ ...HIGH_RISK_PLAN, dryRun: null }}
+        currentUserId="user-2"
+        canApprove
+        onSelectPlan={vi.fn()}
+        onSubmitDecision={vi.fn()}
+      />
+    );
+
+    expect(screen.getByText(/dry-run for this plan has not finished yet/)).toBeInTheDocument();
+    expect(screen.getByLabelText("Approve")).toBeDisabled();
+    expect(screen.getByText(/Approve is available once the sandbox dry-run passes/)).toBeInTheDocument();
+  });
+
+  it("shows a passing dry-run as passed", () => {
+    render(
+      <ApprovalsView
+        queue={QUEUE}
+        selectedPlan={HIGH_RISK_PLAN}
+        currentUserId="user-2"
+        canApprove
+        onSelectPlan={vi.fn()}
+        onSubmitDecision={vi.fn()}
+      />
+    );
+    expect(screen.getByText(/Passed · 6 passed · 0 failed/)).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Approve")).toBeEnabled();
+  });
+});
+
+describe("approvals helpers", () => {
+  it("keeps the dry-run error and verdict from the stored summary", () => {
+    expect(
+      parseDryRun({
+        passed: false,
+        rows_affected: 0,
+        failing_checks_before: 0,
+        failing_checks_after: 0,
+        sample_diff: [],
+        error: "invalid SQL statement in remediation plan",
+      })
+    ).toEqual({
+      passed: false,
+      rowsAffected: 0,
+      passedChecks: 0,
+      failedChecks: 0,
+      metricDiffs: [],
+      error: "invalid SQL statement in remediation plan",
+    });
+    expect(parseDryRun(null)).toBeNull();
+  });
+
+  it("looks up the incident number of a plan whose incident left the queue", async () => {
+    const getIncident = vi.fn().mockResolvedValue({ number: 42 });
+    const plan = { id: "plan-9", incident_id: "inc-42" };
+
+    expect(await incidentNumberForPlan(plan, new Map(), getIncident)).toBe(42);
+    expect(getIncident).toHaveBeenCalledWith("inc-42");
+
+    getIncident.mockClear();
+    expect(await incidentNumberForPlan(plan, new Map([["plan-9", 7]]), getIncident)).toBe(7);
+    expect(getIncident).not.toHaveBeenCalled();
+  });
+});
+
+describe("StatusBadge", () => {
+  it("labels executed plans and falls back for statuses it does not know", () => {
+    const { rerender } = render(<StatusBadge status="executed" />);
+    expect(screen.getByText("Executed")).toBeInTheDocument();
+    rerender(<StatusBadge status={"archived" as DomainStatus} />);
+    expect(screen.getByText("Unknown")).toBeInTheDocument();
   });
 });

@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { RulesView } from "@/components/datapulse/rules/rules-view";
 import { SimulatorView } from "@/components/datapulse/simulator/simulator-view";
+import { buildChartSeries, ResultChart } from "@/components/datapulse/sql/result-chart";
 import { SqlAssistantView } from "@/components/datapulse/sql/sql-assistant-view";
 
 describe("RulesView (UI-RUL-01 to UI-RUL-04)", () => {
@@ -88,6 +89,11 @@ describe("SqlAssistantView (UI-SQL-01 to UI-SQL-06)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Run query" }));
     expect(onRun).toHaveBeenCalledTimes(1);
 
+    fireEvent.click(screen.getByRole("button", { name: "Chart" }));
+    const chart = screen.getByRole("img", { name: "Bar chart of sum by country, 2 bars" });
+    expect(chart.querySelectorAll("rect")).toHaveLength(2);
+    expect(screen.queryByText(/available for chart preview/)).not.toBeInTheDocument();
+
     const results = await axe.run(container, { rules: { "color-contrast": { enabled: false } } });
     expect(
       results.violations.filter((v) => v.impact === "serious" || v.impact === "critical")
@@ -131,5 +137,45 @@ describe("SimulatorView (UI-SIM-01 to UI-SIM-04)", () => {
     expect(
       results.violations.filter((v) => v.impact === "serious" || v.impact === "critical")
     ).toEqual([]);
+  });
+});
+
+describe("buildChartSeries", () => {
+  it("plots the first numeric column against the first text column", () => {
+    const series = buildChartSeries(
+      ["country", "orders", "revenue"],
+      [
+        ["US", 3, "12000.50"],
+        ["MX", 1, null],
+      ]
+    );
+    expect(series).toMatchObject({
+      labelColumn: "country",
+      valueColumn: "orders",
+      points: [
+        { label: "US", value: 3 },
+        { label: "MX", value: 1 },
+      ],
+      omitted: 0,
+    });
+  });
+
+  it("uses the first column as labels when every column is numeric, and caps the bars", () => {
+    const rows = Array.from({ length: 60 }, (_, i) => [i, i * 2]);
+    const series = buildChartSeries(["tick", "revenue"], rows);
+    expect(series?.labelColumn).toBe("tick");
+    expect(series?.valueColumn).toBe("revenue");
+    expect(series?.points).toHaveLength(50);
+    expect(series?.omitted).toBe(10);
+  });
+
+  it("returns null when there is nothing numeric to plot", () => {
+    expect(buildChartSeries(["name"], [["a"], ["b"]])).toBeNull();
+    expect(buildChartSeries(["n"], [])).toBeNull();
+  });
+
+  it("explains when the result cannot be charted", () => {
+    render(<ResultChart columns={["name"]} rows={[["a"]]} />);
+    expect(screen.getByText(/no numeric column/)).toBeInTheDocument();
   });
 });

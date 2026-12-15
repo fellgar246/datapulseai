@@ -1,4 +1,4 @@
-"""Background worker process consuming investigation tasks from `ArqTaskQueue`."""
+"""Background worker process consuming incident and remediation tasks from `ArqTaskQueue`."""
 
 import asyncio
 from contextlib import suppress
@@ -6,10 +6,11 @@ from typing import Any
 
 from datapulse_agents.runtime.budget import BudgetExceededError
 from datapulse_core.errors import (
+    ConflictError,
     DependencyUnavailableError,
     InvalidInputError,
-    InvalidTransitionError,
     NotFoundError,
+    PermissionDeniedError,
 )
 from datapulse_core.logging import configure_logging, get_logger
 from datapulse_core.queue.arq import ArqTaskQueue, QueuedTask
@@ -22,7 +23,7 @@ log = get_logger(__name__)
 
 
 class InvestigationWorker:
-    """Poll the task queue and run triage and RCA tasks asynchronously."""
+    """Poll the task queue and run triage, RCA, remediation and plan execution tasks."""
 
     def __init__(self, settings: Settings, queue: ArqTaskQueue | None = None) -> None:
         self._settings = settings
@@ -44,7 +45,13 @@ class InvestigationWorker:
                 self._settings, self._queue, task.task_name, task.payload, job_id=task.task_id
             )
             await self._queue.acknowledge(task)
-        except (BudgetExceededError, InvalidInputError, InvalidTransitionError, NotFoundError):
+        except (
+            BudgetExceededError,
+            ConflictError,
+            InvalidInputError,
+            NotFoundError,
+            PermissionDeniedError,
+        ):
             await self._queue.acknowledge(task)
             log.warning("worker_task_finished_without_result", task_id=task.task_id)
             return None

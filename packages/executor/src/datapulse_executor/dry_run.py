@@ -282,6 +282,15 @@ def _rewrite_statement_for_sandbox(
                         table.set("db", exp.to_identifier(mapped.schema))
                         break
 
+        # Columns qualified with the schema (`raw.products.product_id`) must follow their
+        # table into the sandbox too, or they still point at the production table.
+        for column in expr.find_all(exp.Column):
+            key = (column.db, column.table)
+            if column.db and key in table_map:
+                mapped = table_map[key]
+                column.set("db", exp.to_identifier(mapped.schema))
+                column.set("table", exp.to_identifier(mapped.name))
+
         _assert_mutations_confined_to_sandbox(expr, sandbox_schema)
         rewritten.append(expr.sql(dialect=dialect))
     return rewritten
@@ -363,17 +372,18 @@ def _count_failing_rules(warehouse: Warehouse, sandbox_ref: TableRef, rules: Seq
 
 
 def _count_changed_rows(warehouse: Warehouse, before_ref: TableRef, after_ref: TableRef) -> int:
+    # `EXCEPT ALL` keeps duplicates, so removing a duplicated row counts as a change.
     removed = int(
         warehouse.query(
             f"SELECT COUNT(*) FROM ("
-            f"SELECT * FROM {before_ref.qualified} EXCEPT SELECT * FROM {after_ref.qualified}"
+            f"SELECT * FROM {before_ref.qualified} EXCEPT ALL SELECT * FROM {after_ref.qualified}"
             f")"
         ).rows[0][0]
     )
     added = int(
         warehouse.query(
             f"SELECT COUNT(*) FROM ("
-            f"SELECT * FROM {after_ref.qualified} EXCEPT SELECT * FROM {before_ref.qualified}"
+            f"SELECT * FROM {after_ref.qualified} EXCEPT ALL SELECT * FROM {before_ref.qualified}"
             f")"
         ).rows[0][0]
     )

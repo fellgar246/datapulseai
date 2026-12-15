@@ -19,6 +19,7 @@ export type DomainStatus =
   | "proposed"
   | "approved"
   | "executing"
+  | "executed"
   | "verifying"
   | "resolved"
   | "rolled_back"
@@ -45,6 +46,7 @@ const STATUS_MAP: Record<DomainStatus, StatusConfig> = {
   proposed: { label: "Proposed", variant: "warning", icon: CircleAlert },
   approved: { label: "Approved", variant: "info", icon: CircleArrowRight },
   executing: { label: "Executing", variant: "info", icon: CircleArrowRight },
+  executed: { label: "Executed", variant: "healthy", icon: CircleCheck },
   verifying: { label: "Verifying", variant: "info", icon: CircleArrowRight },
   resolved: { label: "Resolved", variant: "healthy", icon: CircleCheck },
   rolled_back: { label: "Rolled back", variant: "critical", icon: Undo2 },
@@ -59,7 +61,8 @@ const STATUS_MAP: Record<DomainStatus, StatusConfig> = {
 };
 
 export function StatusBadge({ status }: { status: DomainStatus }) {
-  const cfg = STATUS_MAP[status];
+  // Statuses come from the API as plain strings; an unexpected one must not crash the page.
+  const cfg = STATUS_MAP[status] ?? STATUS_MAP.unknown;
   const Icon = cfg.icon;
   return (
     <Badge variant={cfg.variant}>

@@ -49,6 +49,7 @@ export interface PlanReviewData {
     passedChecks: number;
     failedChecks: number;
     metricDiffs: MetricDiff[];
+    error: string | null;
   } | null;
 }
 
@@ -120,10 +121,10 @@ export function ApprovalsView({
     currentUserId !== null &&
     selectedPlan.approvals.some((a) => a.userId === currentUserId);
 
+  // A plan can only be approved after its sandbox dry-run has run and passed.
+  const dryRun = selectedPlan?.dryRun ?? null;
   const dryRunPassed =
-    selectedPlan?.dryRun === null || selectedPlan?.dryRun === undefined
-      ? true
-      : selectedPlan.dryRun.passed && selectedPlan.dryRun.failedChecks === 0;
+    dryRun !== null && dryRun.passed && dryRun.failedChecks === 0 && !dryRun.error;
 
   return (
     <div className="flex flex-col gap-5">
@@ -258,11 +259,13 @@ export function ApprovalsView({
                   passedChecks={selectedPlan.dryRun.passedChecks}
                   failedChecks={selectedPlan.dryRun.failedChecks}
                   metricDiffs={selectedPlan.dryRun.metricDiffs}
+                  passed={selectedPlan.dryRun.passed}
+                  error={selectedPlan.dryRun.error}
                 />
               ) : (
                 <Card>
                   <CardContent className="p-4 text-caption text-muted-foreground">
-                    No sandbox dry-run recorded for this plan yet.
+                    The sandbox dry-run for this plan has not finished yet.
                   </CardContent>
                 </Card>
               )}

@@ -8,6 +8,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { SqlEditor } from "@/components/datapulse/sql-editor";
 import { EmptyState } from "@/components/datapulse/states";
+import { ResultChart } from "@/components/datapulse/sql/result-chart";
 
 export interface SqlTurn {
   id: string;
@@ -174,9 +175,7 @@ export function SqlAssistantView({
                   </table>
                 </div>
               ) : (
-                <p className="text-body text-muted-foreground">
-                  {result.rows.length} rows available for chart preview ({result.columns.join(", ")}).
-                </p>
+                <ResultChart columns={result.columns} rows={result.rows} />
               )}
 
               {result && (

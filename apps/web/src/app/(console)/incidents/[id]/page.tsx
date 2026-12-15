@@ -17,6 +17,7 @@ import {
   ApiProblemError,
   useAuth,
   useIncidentStream,
+  useRefetchOnIncidentChange,
   type IncidentDetail,
   type IncidentEventRead,
   type IncidentStreamMessage,
@@ -133,6 +134,9 @@ function IncidentDetailContainer() {
     token,
     enabled: Boolean(token && incidentId),
   });
+
+  // Status changes, a finished RCA or a new plan update the Summary and Evidence tabs.
+  useRefetchOnIncidentChange(stream.events, () => void load());
 
   const liveSteps = React.useMemo(
     () =>

@@ -99,6 +99,63 @@ def test_dry_run_clones_to_sandbox_fixes_checks_and_never_touches_production(
         wh.close()
 
 
+def test_dry_run_counts_removed_duplicate_rows(tmp_path: Path) -> None:
+    wh = _seed_warehouse(tmp_path / "wh.duckdb")
+    try:
+        wh.execute("INSERT INTO raw.orders VALUES (2, 'MX', 1735.0), (2, 'MX', 1735.0)")
+        plan = RemediationPlanProposal(
+            action="sql_patch",
+            target_nodes=["raw.orders"],
+            statements=[
+                "DELETE FROM raw.orders WHERE rowid NOT IN "
+                "(SELECT MIN(rowid) FROM raw.orders GROUP BY order_id)"
+            ],
+            rollback=["INSERT INTO raw.orders VALUES (2, 'MX', 1735.0), (2, 'MX', 1735.0)"],
+            risk="high",
+            requires_approvers=2,
+            rationale="Remove the duplicated order batch.",
+        )
+
+        summary = run_sandbox_dry_run(wh, plan)
+
+        assert summary.passed is True
+        assert summary.rows_affected == 2
+        assert summary.sample_diff[0]["rows_before"] == 5
+        assert summary.sample_diff[0]["rows_after"] == 3
+    finally:
+        wh.close()
+
+
+def test_dry_run_rewrites_schema_qualified_columns_to_the_sandbox(tmp_path: Path) -> None:
+    wh = _seed_warehouse(tmp_path / "wh.duckdb")
+    try:
+        wh.execute("INSERT INTO raw.orders VALUES (2, 'MX', 1735.0)")
+        before_raw = wh.query("SELECT * FROM raw.orders ORDER BY order_id").rows
+        # The statement gpt-5.4-mini proposed for duplicate ingestion in the live demo.
+        plan = RemediationPlanProposal(
+            action="sql_patch",
+            target_nodes=["raw.orders"],
+            statements=[
+                "DELETE FROM raw.orders USING (SELECT MIN(rowid) AS keep_rowid, order_id "
+                "FROM raw.orders GROUP BY order_id HAVING COUNT(*) > 1) AS dups "
+                "WHERE raw.orders.order_id = dups.order_id AND raw.orders.rowid <> dups.keep_rowid;"
+            ],
+            rollback=["INSERT INTO raw.orders VALUES (2, 'MX', 1735.0)"],
+            risk="high",
+            requires_approvers=2,
+            rationale="Remove the duplicated order.",
+        )
+
+        summary = run_sandbox_dry_run(wh, plan)
+
+        assert summary.error is None
+        assert summary.passed is True
+        assert summary.rows_affected == 1
+        assert wh.query("SELECT * FROM raw.orders ORDER BY order_id").rows == before_raw
+    finally:
+        wh.close()
+
+
 def test_dry_run_supports_partition_clone_and_leaves_raw_untouched(tmp_path: Path) -> None:
     wh = _seed_warehouse(tmp_path / "wh.duckdb")
     try:

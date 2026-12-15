@@ -3,7 +3,7 @@
 from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass
-from typing import cast
+from typing import Any, cast
 from uuid import UUID
 
 from sqlalchemy.orm import Session, sessionmaker
@@ -12,6 +12,9 @@ from datapulse_agents.remediation.policy import classify_risk, requires_approver
 from datapulse_agents.remediation.prompts import (
     PROMPT_VERSION,
     PROPOSE_PLAN_TOOL,
+    InvalidPlanDraftError,
+    PlanDraftInput,
+    build_plan_retry_message,
     build_remediation_request,
     parse_plan_draft,
 )
@@ -29,7 +32,7 @@ from datapulse_core.errors import (
 )
 from datapulse_core.events import plan_proposed_event, stage_event
 from datapulse_core.incidents.service import IncidentService
-from datapulse_core.interfaces import LLMProvider
+from datapulse_core.interfaces import LLMMessage, LLMProvider, LLMRequest, LLMResponse
 from datapulse_core.models import RemediationPlanProposal, RootCauseHypothesis, Severity
 
 __all__ = ["RemediationAgent", "RemediationResult"]
@@ -47,7 +50,12 @@ class RemediationResult:
 
 
 class RemediationAgent:
-    """Propose a reversible, policy-governed `RemediationPlan` from an accepted hypothesis."""
+    """Propose a reversible, policy-governed `RemediationPlan` from an accepted hypothesis.
+
+    When the model's draft is invalid (for example a SQL action whose statements do not
+    parse as SQL in `sql_dialect`, or an unqualified target node), the agent tells it
+    what was wrong and asks again, up to `max_retries` times, before failing the run.
+    """
 
     def __init__(
         self,
@@ -58,13 +66,19 @@ class RemediationAgent:
         *,
         tools: AgentTools | None = None,
         prompt_version: str = PROMPT_VERSION,
+        sql_dialect: str = "duckdb",
+        max_retries: int = 1,
         on_commit: Callable[[UUID, str], None] | None = None,
     ) -> None:
+        if max_retries < 0:
+            raise ValueError("max_retries must not be negative")
         self._sessions = sessions
         self._provider = provider
         self._model = model
         self._tools = tools
         self._prompt_version = prompt_version
+        self._sql_dialect = sql_dialect
+        self._max_retries = max_retries
         self._on_commit = on_commit
         self._recorder = AgentRecorder(sessions, budget, on_commit=on_commit)
         self._incidents = IncidentService()
@@ -105,17 +119,11 @@ class RemediationAgent:
                 hypothesis=hypothesis,
                 runbook_snippets=runbook_snippets or None,
                 version=self._prompt_version,
+                sql_dialect=self._sql_dialect,
             )
-            response = self._recorder.complete(
-                run_id,
-                self._provider,
-                request,
-                partial_summary=f"Proposing remediation plan for {hypothesis.root_node}.",
+            draft = self._request_draft(
+                run_id, request, summary=f"Proposing remediation plan for {hypothesis.root_node}."
             )
-            call = next((c for c in response.tool_calls if c.name == PROPOSE_PLAN_TOOL), None)
-            if call is None:
-                raise DependencyUnavailableError("the model did not call propose_remediation_plan")
-            draft = parse_plan_draft(call)
 
             # Policy deterministically controls risk and requires_approvers (never the LLM).
             risk = classify_risk(
@@ -198,3 +206,38 @@ class RemediationAgent:
             run_id=run_id,
             plan=proposal,
         )
+
+    def _request_draft(self, run_id: UUID, request: LLMRequest, *, summary: str) -> PlanDraftInput:
+        """Ask for a plan, re-asking with the validation problems when the draft is invalid."""
+        messages = list(request.messages)
+        attempt = 0
+        while True:
+            response = self._recorder.complete(
+                run_id,
+                self._provider,
+                request.model_copy(update={"messages": messages}),
+                partial_summary=summary,
+            )
+            call = next((c for c in response.tool_calls if c.name == PROPOSE_PLAN_TOOL), None)
+            if call is None:
+                raise DependencyUnavailableError("the model did not call propose_remediation_plan")
+            try:
+                return parse_plan_draft(call, dialect=self._sql_dialect)
+            except InvalidPlanDraftError as exc:
+                if attempt >= self._max_retries:
+                    raise
+                attempt += 1
+                messages.extend([_assistant_turn(response), build_plan_retry_message(call.id, exc)])
+
+
+def _assistant_turn(response: LLMResponse) -> LLMMessage:
+    if response.assistant_message is not None:
+        return response.assistant_message
+    blocks: list[dict[str, Any]] = []
+    if response.content:
+        blocks.append({"type": "text", "text": response.content})
+    blocks.extend(
+        {"type": "tool_use", "id": call.id, "name": call.name, "input": call.arguments}
+        for call in response.tool_calls
+    )
+    return LLMMessage(role="assistant", content=blocks)
