@@ -22,7 +22,8 @@ jobs:
 
   test-macos:
     name: Full tests (macos-latest)
-    # Tests that require Postgres skip on this runner and run in the Linux job.
+    # This runner has no Docker, so tests that require Postgres skip here. The Linux
+    # job runs them and enforces the coverage minimum for the whole suite.
     runs-on: macos-latest
     timeout-minutes: 20
     steps:
@@ -38,5 +39,5 @@ jobs:
       - name: Install dependencies
         run: make install
 
-      - name: Tests with coverage (fails below 80%)
-        run: make cov
+      - name: Tests
+        run: make test
