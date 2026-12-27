@@ -1,9 +1,8 @@
 name: Full test suite
 
 on:
-  schedule:
-    - cron: "17 2 * * *"
-      timezone: America/Mexico_City
+  push:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
