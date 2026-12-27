@@ -1,6 +1,6 @@
 # ADR-0008: LLM cassettes in CI, full evaluation nightly
 
-- **Status:** Accepted
+- **Status:** Superseded by [ADR-0009](0009-manual-live-evaluation.md)
 - **Date:** 2026-11-27
 
 ## Context

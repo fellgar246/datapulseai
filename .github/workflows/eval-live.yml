@@ -1,15 +1,14 @@
-name: Eval Nightly (Live LLM)
+name: Eval Live (LLM)
 
+# Manual only: with an API key set, every run calls the provider and costs money.
 on:
-  schedule:
-    - cron: "0 5 * * *"
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: eval-nightly
+  group: eval-live
   cancel-in-progress: false
 
 env:
@@ -81,7 +80,7 @@ jobs:
         if: ${{ !cancelled() && steps.provider.outputs.enabled == 'true' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: nightly-eval-reports
+          name: live-eval-reports
           path: ${{ runner.temp }}/eval-reports/
           if-no-files-found: ignore
           retention-days: 30

@@ -11,4 +11,5 @@ Each significant architecture decision is recorded as a short document: its cont
 | [0005](0005-read-only-agents.md) | Agents are strictly read-only; only the executor writes | Accepted |
 | [0006](0006-pgvector-in-metadata-postgres.md) | pgvector in the same Postgres as the metadata store | Accepted |
 | [0007](0007-simulator-ground-truth-evaluation.md) | A simulator with ground truth as the source of truth for evaluation | Accepted |
-| [0008](0008-llm-cassettes-in-ci.md) | LLM cassettes in CI, full evaluation nightly | Accepted |
+| [0008](0008-llm-cassettes-in-ci.md) | LLM cassettes in CI, full evaluation nightly | Superseded by [0009](0009-manual-live-evaluation.md) |
+| [0009](0009-manual-live-evaluation.md) | LLM cassettes in CI, full evaluation on demand | Accepted |
